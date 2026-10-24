@@ -107,7 +107,33 @@ export const sales = pgTable('sales', {
   saleGroupId: text('saleGroupId'),
   deletedAt: timestamp('deletedAt'),
   paidAt: timestamp('paidAt'),
+  cashClosureId: integer('cashClosureId'),
+  cashClosedAt: timestamp('cashClosedAt'),
 }, (table) => [
   index('sales_user_id_idx').on(table.userId),
   index('sales_created_at_idx').on(table.createdAt),
+  index('sales_cash_closure_id_idx').on(table.cashClosureId),
+])
+
+export const cashClosures = pgTable('cash_closures', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  closedAt: timestamp('closedAt').notNull().defaultNow(),
+  openingDate: timestamp('openingDate').notNull().defaultNow(),
+  closingDate: timestamp('closingDate').notNull().defaultNow(),
+  totalSales: numeric('totalSales', { precision: 10, scale: 2 }).notNull().default('0.00'),
+  totalPurchases: numeric('totalPurchases', { precision: 10, scale: 2 }).notNull().default('0.00'),
+  netBalance: numeric('netBalance', { precision: 10, scale: 2 }).notNull().default('0.00'),
+  totalCash: numeric('totalCash', { precision: 10, scale: 2 }).notNull().default('0.00'),
+  totalPix: numeric('totalPix', { precision: 10, scale: 2 }).notNull().default('0.00'),
+  totalCard: numeric('totalCard', { precision: 10, scale: 2 }).notNull().default('0.00'),
+  totalPending: numeric('totalPending', { precision: 10, scale: 2 }).notNull().default('0.00'),
+  itemsSold: integer('itemsSold').notNull().default(0),
+  salesCount: integer('salesCount').notNull().default(0),
+  salesSnapshot: text('salesSnapshot').notNull().default('[]'),
+  notes: text('notes'),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+}, (table) => [
+  index('cash_closures_user_id_idx').on(table.userId),
+  index('cash_closures_closed_at_idx').on(table.closedAt),
 ])

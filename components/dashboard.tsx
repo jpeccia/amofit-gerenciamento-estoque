@@ -10,6 +10,7 @@ import {
   AlertTriangle,
   Package,
   QrCode,
+  Receipt,
 } from 'lucide-react'
 import { authClient } from '@/lib/auth-client'
 import { Button } from '@/components/ui/button'
@@ -25,6 +26,7 @@ import { ProductsListDialog } from '@/components/products-list-dialog'
 import { EditProductDialog } from '@/components/edit-product-dialog'
 import { EditSaleDialog } from '@/components/edit-sale-dialog'
 import { PixConfigDialog } from '@/components/pix-config-dialog'
+import { CashRegisterDialog } from '@/components/cash-register-dialog'
 import {
   Dialog,
   DialogContent,
@@ -41,9 +43,10 @@ import {
   clearTodaySales,
   markSaleAsPaid,
   updateSale,
+  closeCashRegister,
 } from '@/app/actions/sales'
 import { createProduct, adjustStock, deleteProduct, updateProduct } from '@/app/actions/products'
-import type { Movement, Product, Summary } from '@/lib/constants'
+import type { CashClosure, Movement, Product, Summary } from '@/lib/constants'
 
 
 
@@ -61,12 +64,14 @@ export function Dashboard({
   summary,
   movements,
   allSales,
+  cashClosures = [],
 }: {
   userName: string
   products: Product[]
   summary: Summary
   movements: Movement[]
   allSales: Movement[]
+  cashClosures?: CashClosure[]
 }) {
   const router = useRouter()
   const [saleOpen, setSaleOpen] = useState(false)
@@ -78,7 +83,7 @@ export function Dashboard({
   const [editSale, setEditSale] = useState<Movement | null>(null)
   const [editSaleOpen, setEditSaleOpen] = useState(false)
   const [pixConfigOpen, setPixConfigOpen] = useState(false)
-  const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
+  const [cashRegisterOpen, setCashRegisterOpen] = useState(false)
   const [isPending, startTransition] = useTransition()
 
 
@@ -269,21 +274,17 @@ export function Dashboard({
     }
   }
 
-  const handleClearTodaySales = () => {
-    startTransition(async () => {
-      try {
-        const response = await clearTodaySales()
-        if (response && !response.success && response.error) {
-          throw new Error(response.error.message)
-        }
-        toast.success('Caixa zerado para o novo dia!')
-        setResetConfirmOpen(false)
-        router.refresh()
-      } catch (err) {
-        console.error('Failed to clear today sales:', err)
-        toast.error('Não foi possível zerar o caixa. Verifique sua conexão.')
+  const handleCloseCashRegister = async (notes?: string) => {
+    try {
+      const response = await closeCashRegister(notes)
+      if (response && !response.success && response.error) {
+        throw new Error(response.error.message)
       }
-    })
+      router.refresh()
+    } catch (err) {
+      console.error('Failed to close cash register:', err)
+      throw err
+    }
   }
 
   return (
@@ -320,9 +321,13 @@ export function Dashboard({
           </div>
         </header>
 
-        <SummaryHeader userName={userName} summary={summary} />
+        <SummaryHeader
+          userName={userName}
+          summary={summary}
+          onOpenCashRegister={() => setCashRegisterOpen(true)}
+        />
 
-        <section className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-4">
+        <section className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <button
             type="button"
             onClick={() => setSaleOpen(true)}
@@ -338,6 +343,24 @@ export function Dashboard({
               </span>
               <span className="block text-sm text-white/80 font-medium">
                 Dá baixa no estoque
+              </span>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCashRegisterOpen(true)}
+            className="group flex items-center gap-4 rounded-2xl border border-border bg-card p-5 text-left text-card-foreground shadow-sm transition-all hover:border-primary/50 hover:bg-muted/40 active:scale-[0.99] cursor-pointer"
+          >
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <Receipt className="h-6 w-6" />
+            </span>
+            <span>
+              <span className="block text-lg font-bold leading-tight text-primary">
+                Caixa do Dia
+              </span>
+              <span className="block text-sm text-muted-foreground font-medium">
+                Zerar e histórico
               </span>
             </span>
           </button>
@@ -423,8 +446,8 @@ export function Dashboard({
           <Button
             variant="outline"
             size="lg"
-            className="w-full sm:w-auto border-destructive/20 text-destructive hover:bg-destructive/10 hover:text-destructive gap-2 rounded-2xl h-12 px-6 font-bold"
-            onClick={() => setResetConfirmOpen(true)}
+            className="w-full sm:w-auto border-destructive/20 text-destructive hover:bg-destructive/10 hover:text-destructive gap-2 rounded-2xl h-12 px-6 font-bold cursor-pointer"
+            onClick={() => setCashRegisterOpen(true)}
           >
             <RefreshCw className="h-4 w-4" />
             <span>Zerar Caixa / Iniciar Novo Dia</span>
@@ -491,38 +514,14 @@ export function Dashboard({
         onOpenChange={setPixConfigOpen}
       />
 
-      <Dialog open={resetConfirmOpen} onOpenChange={setResetConfirmOpen}>
-        <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-destructive/10 text-destructive mb-3">
-              <AlertTriangle className="h-6 w-6" />
-            </div>
-            <DialogTitle>Zerar Caixa do Dia?</DialogTitle>
-            <DialogDescription>
-              Isso limpará permanentemente o histórico de vendas de hoje e
-              redefinirá o faturamento diário para R$ 0,00. O estoque dos seus
-              produtos não será alterado.
-            </DialogDescription>
-          </DialogHeader>
-          <DialogFooter className="mt-3 flex gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setResetConfirmOpen(false)}
-            >
-              Cancelar
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              disabled={isPending}
-              onClick={handleClearTodaySales}
-            >
-              {isPending ? 'Zerando...' : 'Confirmar e Iniciar Novo Dia'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <CashRegisterDialog
+        open={cashRegisterOpen}
+        onOpenChange={setCashRegisterOpen}
+        summary={summary}
+        todayMovements={movements}
+        cashClosures={cashClosures}
+        onCloseCashRegister={handleCloseCashRegister}
+      />
     </div>
   )
 }

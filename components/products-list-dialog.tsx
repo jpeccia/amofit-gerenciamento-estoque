@@ -1,8 +1,9 @@
 'use client'
 
 import { useState, useMemo, useEffect, useTransition } from 'react'
-import { Search, Plus, Minus, Pencil, Trash2, Download } from 'lucide-react'
+import { Search, Plus, Minus, Pencil, Trash2, Download, FileText } from 'lucide-react'
 import { toast } from 'sonner'
+import { generateProductsInventoryPDF } from '@/components/report-generator'
 import {
   Dialog,
   DialogContent,
@@ -154,6 +155,14 @@ export function ProductsListDialog({
     toast.success('CSV de produtos exportado!')
   }
 
+  function handleExportPDF() {
+    generateProductsInventoryPDF(
+      filteredProducts,
+      categoryFilter !== 'all' ? categoryFilter : undefined
+    )
+    toast.success('PDF do inventário de produtos gerado!')
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-6xl max-h-[90vh] flex flex-col gap-4 overflow-hidden">
@@ -164,14 +173,26 @@ export function ProductsListDialog({
               Visualize e gerencie a lista completa de peças cadastradas no estoque da Amo Fit.
             </DialogDescription>
           </div>
-          <Button
-            size="sm"
-            onClick={handleExportCSV}
-            className="bg-brand-purple text-brand-purple-foreground hover:bg-brand-purple/90 gap-1.5 h-9 rounded-xl shrink-0 cursor-pointer"
-          >
-            <Download className="h-4 w-4" />
-            <span>Exportar CSV</span>
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={handleExportPDF}
+              className="border-primary/30 text-primary hover:bg-primary/10 gap-1.5 h-9 rounded-xl shrink-0 cursor-pointer font-bold"
+              title="Baixar inventário em PDF com quantidades agrupadas por categoria"
+            >
+              <FileText className="h-4 w-4" />
+              <span>Baixar PDF</span>
+            </Button>
+            <Button
+              size="sm"
+              onClick={handleExportCSV}
+              className="bg-brand-purple text-brand-purple-foreground hover:bg-brand-purple/90 gap-1.5 h-9 rounded-xl shrink-0 cursor-pointer"
+            >
+              <Download className="h-4 w-4" />
+              <span>Exportar CSV</span>
+            </Button>
+          </div>
         </DialogHeader>
 
         <div className="flex flex-col gap-3 shrink-0">

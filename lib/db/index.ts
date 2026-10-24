@@ -44,6 +44,33 @@ pool
         AND s."type" = 'sale';
     `)
   })
+  .then(() => {
+    return pool.query(`
+      CREATE TABLE IF NOT EXISTS cash_closures (
+        id SERIAL PRIMARY KEY,
+        "userId" TEXT NOT NULL,
+        "closedAt" TIMESTAMP NOT NULL DEFAULT NOW(),
+        "openingDate" TIMESTAMP NOT NULL DEFAULT NOW(),
+        "closingDate" TIMESTAMP NOT NULL DEFAULT NOW(),
+        "totalSales" NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+        "totalPurchases" NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+        "netBalance" NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+        "totalCash" NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+        "totalPix" NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+        "totalCard" NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+        "totalPending" NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+        "itemsSold" INTEGER NOT NULL DEFAULT 0,
+        "salesCount" INTEGER NOT NULL DEFAULT 0,
+        "salesSnapshot" TEXT NOT NULL DEFAULT '[]',
+        "notes" TEXT,
+        "createdAt" TIMESTAMP NOT NULL DEFAULT NOW()
+      );
+      CREATE INDEX IF NOT EXISTS cash_closures_user_id_idx ON cash_closures ("userId");
+      CREATE INDEX IF NOT EXISTS cash_closures_closed_at_idx ON cash_closures ("closedAt");
+      ALTER TABLE sales ADD COLUMN IF NOT EXISTS "cashClosureId" INTEGER;
+      ALTER TABLE sales ADD COLUMN IF NOT EXISTS "cashClosedAt" TIMESTAMP;
+    `)
+  })
   .catch((err) => {
     console.error('Falha ao rodar schema check / migrações retroativas:', err)
   })

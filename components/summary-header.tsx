@@ -1,14 +1,16 @@
 'use client'
 
 import { useState, useEffect } from 'react'
-import { TrendingUp, Package, Undo2, Eye, EyeOff } from 'lucide-react'
+import { TrendingUp, Package, Undo2, Eye, EyeOff, ShoppingCart, DollarSign, ReceiptText } from 'lucide-react'
 import { formatBRL, type Summary } from '@/lib/constants'
+import { Button } from '@/components/ui/button'
 
 const BALANCE_VISIBILITY_KEY = 'amofit_show_balance'
 
 interface SummaryHeaderProps {
   userName: string
   summary: Summary
+  onOpenCashRegister?: () => void
 }
 
 interface PaymentBreakdownProps {
@@ -179,42 +181,75 @@ function Stat({ icon, label, value }: StatProps) {
  * @param props The component properties containing user name and summary metrics.
  * @returns The rendered React element.
  */
-export function SummaryHeader({ userName, summary }: SummaryHeaderProps) {
+export function SummaryHeader({ userName, summary, onOpenCashRegister }: SummaryHeaderProps) {
   const firstName = userName?.split(' ')[0] ?? ''
   const { isVisible, toggleVisibility } = useBalanceVisibility()
 
   return (
     <section className="rounded-2xl bg-card p-5 shadow-sm ring-1 ring-border">
-      <p className="text-sm text-muted-foreground">
-        Olá{firstName ? `, ${firstName}` : ''} 👋
-      </p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground">
+          Olá{firstName ? `, ${firstName}` : ''} 👋
+        </p>
+        {onOpenCashRegister && (
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={onOpenCashRegister}
+            className="h-8 gap-1.5 rounded-xl border-primary/30 text-xs font-bold text-primary hover:bg-primary/10 cursor-pointer shadow-xs"
+          >
+            <ReceiptText className="h-3.5 w-3.5" />
+            <span>Controle de Caixa</span>
+          </Button>
+        )}
+      </div>
 
-      <div className="mt-1 flex items-end justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <p className="text-sm font-medium text-muted-foreground">
-              Vendas Totais
-            </p>
+      <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="rounded-xl bg-primary/5 border border-primary/15 p-3.5">
+          <div className="flex items-center justify-between gap-1 mb-1">
+            <span className="text-xs font-bold uppercase tracking-wider text-primary">Vendas do Dia</span>
             <button
               type="button"
               onClick={toggleVisibility}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-all hover:bg-muted hover:text-foreground active:scale-95 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring cursor-pointer"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-all hover:bg-muted hover:text-foreground cursor-pointer"
               title={isVisible ? 'Ocultar saldo' : 'Visualizar saldo'}
               aria-label={isVisible ? 'Ocultar saldo' : 'Visualizar saldo'}
             >
-              {isVisible ? (
-                <EyeOff className="h-4 w-4" />
-              ) : (
-                <Eye className="h-4 w-4" />
-              )}
+              {isVisible ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
             </button>
           </div>
-          <p className="font-heading text-4xl font-extrabold tracking-tight text-foreground transition-all duration-200">
+          <p className="font-heading text-2xl font-extrabold text-foreground">
             {formatOrMask(summary.totalSales, isVisible)}
           </p>
+          <p className="text-[11px] text-muted-foreground font-medium mt-0.5">
+            {summary.countSales} {summary.countSales === 1 ? 'venda' : 'vendas'} • {summary.itemsSold} {summary.itemsSold === 1 ? 'peça' : 'peças'}
+          </p>
         </div>
-        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-primary/10 text-primary">
-          <TrendingUp className="h-6 w-6" />
+
+        <div className="rounded-xl bg-amber-500/5 border border-amber-500/15 p-3.5">
+          <div className="flex items-center justify-between gap-1 mb-1">
+            <span className="text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">Compras / Custos</span>
+            <ShoppingCart className="h-3.5 w-3.5 text-amber-500" />
+          </div>
+          <p className="font-heading text-2xl font-extrabold text-amber-700 dark:text-amber-400">
+            {formatOrMask(summary.totalPurchases, isVisible)}
+          </p>
+          <p className="text-[11px] text-muted-foreground font-medium mt-0.5">
+            CMV: {formatOrMask(summary.costOfSold, isVisible)} • Reposição: {formatOrMask(summary.restockPurchases, isVisible)}
+          </p>
+        </div>
+
+        <div className="rounded-xl bg-emerald-500/5 border border-emerald-500/15 p-3.5">
+          <div className="flex items-center justify-between gap-1 mb-1">
+            <span className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">Saldo Líquido</span>
+            <DollarSign className="h-3.5 w-3.5 text-emerald-500" />
+          </div>
+          <p className="font-heading text-2xl font-extrabold text-emerald-600 dark:text-emerald-400">
+            {formatOrMask(summary.netProfit, isVisible)}
+          </p>
+          <p className="text-[11px] text-muted-foreground font-medium mt-0.5">
+            Vendas (-) Compras e Custos
+          </p>
         </div>
       </div>
 
@@ -223,7 +258,7 @@ export function SummaryHeader({ userName, summary }: SummaryHeaderProps) {
         isVisible={isVisible}
       />
 
-      <div className="mt-4 grid grid-cols-3 gap-2">
+      <div className="mt-3 grid grid-cols-3 gap-2">
         <Stat
           icon={<TrendingUp className="h-4 w-4" />}
           label="Vendas"
@@ -231,7 +266,7 @@ export function SummaryHeader({ userName, summary }: SummaryHeaderProps) {
         />
         <Stat
           icon={<Package className="h-4 w-4" />}
-          label="Itens"
+          label="Itens Vendidos"
           value={String(summary.itemsSold)}
         />
         <Stat

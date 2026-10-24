@@ -20,9 +20,14 @@ import {
   Share2,
   Coins,
   BadgePercent,
+  FileText,
+  Download,
 } from 'lucide-react'
 import { formatBRL, formatDateTime, type Movement, type Product } from '@/lib/constants'
 import { formatWhatsAppDebtReminder } from '@/lib/pix-config'
+import { Button } from '@/components/ui/button'
+import { generateReportPDF } from '@/components/report-generator'
+import { toast } from 'sonner'
 
 /**
  * Calculates and displays store insights strictly using real database metrics.
@@ -37,7 +42,7 @@ export function Insights({
   products: Product[]
   movements: Movement[]
 }) {
-  const [activeTab, setActiveTab] = useState<'geral' | 'campeoes' | 'estoque' | 'fiados'>('geral')
+  const [activeTab, setActiveTab] = useState<'executivo' | 'geral' | 'campeoes' | 'estoque' | 'fiados'>('executivo')
 
   const salesOnly = useMemo(() => {
     return movements.filter((m) => m.type === 'sale')
@@ -271,6 +276,43 @@ export function Insights({
     return list
   }, [salesOnly, sellThroughRate, totalCapital, topSize, returnRate, deadStock, pendingDebts])
 
+  const executiveMetrics = useMemo(() => {
+    const totalRev = salesOnly.reduce((s, m) => s + Number(m.total), 0)
+    const totalRec = salesOnly.reduce((s, m) => s + Number(m.amountPaid || 0), 0)
+    const totalPend = totalRev - totalRec
+    const totalStockVal = products.reduce((s, p) => s + Number(p.price) * p.quantity, 0)
+    const totalStockCostVal = products.reduce(
+      (s, p) => s + (p.costPrice ? Number(p.costPrice) * p.quantity : 0),
+      0
+    )
+    const totalStockQty = products.reduce((s, p) => s + p.quantity, 0)
+    const avgTicket = salesOnly.length > 0 ? totalRev / salesOnly.length : 0
+    const totalPiecesSold = salesOnly.reduce((s, m) => s + m.quantity, 0)
+
+    const pendingSales = salesOnly.filter((s) => s.paymentStatus === 'pending')
+    const uniquePendingCount = new Set(pendingSales.map((s) => s.customerName).filter(Boolean)).size
+
+    const soldNames = new Set(salesOnly.map((s) => s.productName))
+    const deadStockItems = products.filter((p) => p.quantity > 0 && !soldNames.has(p.name))
+
+    const topMethod = paymentPreferences[0] || null
+
+    return {
+      totalRev,
+      totalRec,
+      totalPend,
+      totalStockVal,
+      totalStockCostVal,
+      totalStockQty,
+      avgTicket,
+      totalPiecesSold,
+      uniquePendingCount,
+      deadStockCount: deadStockItems.length,
+      topMethod,
+      deadStockItems,
+    }
+  }, [salesOnly, products, paymentPreferences])
+
   return (
     <section className="mt-10 border-t border-border/85 pt-8">
       {/* Header */}
@@ -286,13 +328,37 @@ export function Insights({
             <p className="text-xs text-muted-foreground font-medium">Análise de desempenho e sugestões baseadas no banco de dados real</p>
           </div>
         </div>
+
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            generateReportPDF(movements, products)
+            toast.success('Relatório executivo PDF gerado!')
+          }}
+          className="border-primary/30 text-primary hover:bg-primary/10 gap-1.5 h-9 rounded-xl font-bold cursor-pointer self-start sm:self-auto shrink-0"
+        >
+          <FileText className="h-4 w-4" />
+          <span>Baixar Relatório PDF</span>
+        </Button>
       </div>
 
       {/* Tabs */}
       <div className="flex items-center gap-1.5 border-b border-border/60 pb-3 mb-6 overflow-x-auto scrollbar-none">
         <button
+          onClick={() => setActiveTab('executivo')}
+          className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1.5 cursor-pointer ${
+            activeTab === 'executivo'
+              ? 'bg-brand-purple/10 text-brand-purple dark:bg-brand-purple/20 shadow-xs'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <FileText className="h-3.5 w-3.5" />
+          <span>📊 Resumo Executivo (PDF)</span>
+        </button>
+        <button
           onClick={() => setActiveTab('geral')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
             activeTab === 'geral'
               ? 'bg-brand-purple/10 text-brand-purple dark:bg-brand-purple/20'
               : 'text-muted-foreground hover:text-foreground'
@@ -302,7 +368,7 @@ export function Insights({
         </button>
         <button
           onClick={() => setActiveTab('campeoes')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
             activeTab === 'campeoes'
               ? 'bg-brand-purple/10 text-brand-purple dark:bg-brand-purple/20'
               : 'text-muted-foreground hover:text-foreground'
@@ -312,7 +378,7 @@ export function Insights({
         </button>
         <button
           onClick={() => setActiveTab('estoque')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
             activeTab === 'estoque'
               ? 'bg-brand-purple/10 text-brand-purple dark:bg-brand-purple/20'
               : 'text-muted-foreground hover:text-foreground'
@@ -322,7 +388,7 @@ export function Insights({
         </button>
         <button
           onClick={() => setActiveTab('fiados')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all ${
+          className={`px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
             activeTab === 'fiados'
               ? 'bg-brand-purple/10 text-brand-purple dark:bg-brand-purple/20'
               : 'text-muted-foreground hover:text-foreground'
@@ -331,6 +397,156 @@ export function Insights({
           💰 Fiados & Caixa
         </button>
       </div>
+
+      {/* Tab Panel: Executivo (Espelhando o Relatório PDF) */}
+      {activeTab === 'executivo' && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border border-border bg-card p-5 shadow-xs space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b border-border">
+              <div>
+                <h3 className="font-heading font-extrabold text-base text-foreground flex items-center gap-2">
+                  <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/10 text-primary text-xs font-bold">1</span>
+                  <span>Visão Geral Executiva (Resumo de Indicadores)</span>
+                </h3>
+                <p className="text-xs text-muted-foreground mt-0.5">Métricas consolidadas de desempenho comercial e estoque (idêntico à Seção 1 do PDF).</p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  generateReportPDF(movements, products)
+                  toast.success('Relatório executivo PDF gerado!')
+                }}
+                className="h-8 gap-1.5 rounded-xl border-primary/30 text-xs font-bold text-primary hover:bg-primary/10 shrink-0 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Exportar PDF Completo</span>
+              </Button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
+                <span className="font-semibold text-muted-foreground">Total Faturado</span>
+                <span className="font-heading font-extrabold text-foreground">{formatBRL(executiveMetrics.totalRev)}</span>
+              </div>
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
+                <span className="font-semibold text-muted-foreground">Total Recebido no Caixa</span>
+                <span className="font-heading font-extrabold text-emerald-600 dark:text-emerald-400">{formatBRL(executiveMetrics.totalRec)}</span>
+              </div>
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
+                <span className="font-semibold text-muted-foreground">Total Pendente (Fiados a Receber)</span>
+                <span className="font-heading font-extrabold text-amber-600 dark:text-amber-400">{formatBRL(executiveMetrics.totalPend)}</span>
+              </div>
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
+                <span className="font-semibold text-muted-foreground">Quantidade Total de Vendas</span>
+                <span className="font-heading font-extrabold text-foreground">{salesOnly.length} transações</span>
+              </div>
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
+                <span className="font-semibold text-muted-foreground">Total de Peças Vendidas</span>
+                <span className="font-heading font-extrabold text-foreground">{executiveMetrics.totalPiecesSold} unidades</span>
+              </div>
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
+                <span className="font-semibold text-muted-foreground">Ticket Médio por Venda</span>
+                <span className="font-heading font-extrabold text-foreground">{formatBRL(executiveMetrics.avgTicket)}</span>
+              </div>
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
+                <span className="font-semibold text-muted-foreground">Capital em Estoque (Preço de Venda)</span>
+                <span className="font-heading font-extrabold text-foreground">{formatBRL(executiveMetrics.totalStockVal)}</span>
+              </div>
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
+                <span className="font-semibold text-muted-foreground">Capital Investido (Custo de Estoque)</span>
+                <span className="font-heading font-extrabold text-foreground">{formatBRL(executiveMetrics.totalStockCostVal)}</span>
+              </div>
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
+                <span className="font-semibold text-muted-foreground">Total de Peças no Estoque</span>
+                <span className="font-heading font-extrabold text-foreground">{executiveMetrics.totalStockQty} peças em arara</span>
+              </div>
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
+                <span className="font-semibold text-muted-foreground">Taxa de Giro de Estoque</span>
+                <span className="font-heading font-extrabold text-primary">{sellThroughRate.toFixed(1)}%</span>
+              </div>
+              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50 sm:col-span-2">
+                <span className="font-semibold text-muted-foreground">Clientes com Fiado Pendente</span>
+                <span className="font-heading font-extrabold text-amber-700 dark:text-amber-400">{executiveMetrics.uniquePendingCount} clientes com saldo aberto</span>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-border bg-card p-5 shadow-xs space-y-4">
+            <div className="pb-3 border-b border-border">
+              <h3 className="font-heading font-extrabold text-base text-foreground flex items-center gap-2">
+                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-primary/10 text-primary text-xs font-bold">2</span>
+                <span>Insights Estratégicos & Desempenho de Produtos</span>
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">Destaques analíticos de vendas por produto, categoria, grade e canais (idêntico à Seção 2 do PDF).</p>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/50">
+                <span className="font-bold text-foreground">Produto Campeão de Vendas</span>
+                <span className="font-heading font-bold text-primary">
+                  {bestSeller ? `${bestSeller.name} (${bestSeller.quantity} un. vendidas)` : 'Sem vendas registradas'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/50">
+                <span className="font-bold text-foreground">Categoria Líder em Receita</span>
+                <span className="font-heading font-bold text-emerald-600 dark:text-emerald-400">
+                  {topCategory ? `${topCategory.category} (${formatBRL(topCategory.revenue)} faturados)` : 'Sem vendas registradas'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/50">
+                <span className="font-bold text-foreground">Tamanho Mais Procurado</span>
+                <span className="font-heading font-bold text-indigo-600 dark:text-indigo-400">
+                  {topSize ? `Grade ${topSize.size} (${topSize.quantity} un. vendidas)` : 'Sem vendas registradas'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/50">
+                <span className="font-bold text-foreground">Forma de Pagamento Preferida</span>
+                <span className="font-heading font-bold text-foreground">
+                  {executiveMetrics.topMethod
+                    ? `${executiveMetrics.topMethod.method} (${formatBRL(executiveMetrics.topMethod.value)} - ${executiveMetrics.topMethod.percentage.toFixed(0)}%)`
+                    : 'Sem pagamentos registrados'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/50">
+                <span className="font-bold text-foreground">Giro de Estoque (Sell-Through)</span>
+                <span className="font-heading font-bold text-primary">
+                  {sellThroughRate.toFixed(1)}% do estoque total comercializado
+                </span>
+              </div>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/50">
+                <span className="font-bold text-foreground">Taxa de Devolução / Retornos</span>
+                <span className="font-heading font-bold text-foreground">
+                  {returnRate.toFixed(1)}% ({returnsOnly.reduce((s, r) => s + r.quantity, 0)} devoluções registradas)
+                </span>
+              </div>
+              <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/50">
+                <span className="font-bold text-foreground">Itens Sem Giro (Estoque Parado)</span>
+                <span className="font-heading font-bold text-amber-600 dark:text-amber-400">
+                  {executiveMetrics.deadStockCount > 0
+                    ? `${executiveMetrics.deadStockCount} produtos parados sem nenhuma venda`
+                    : 'Nenhum item parado'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-primary/20 bg-primary/5 p-5 shadow-xs space-y-3">
+            <h3 className="font-heading font-extrabold text-sm text-primary flex items-center gap-2">
+              <Lightbulb className="h-4 w-4" />
+              <span>Recomendações Práticas do Negócio</span>
+            </h3>
+            <div className="space-y-2">
+              {recommendations.map((rec, idx) => (
+                <div key={idx} className="flex items-start gap-2 text-xs text-foreground bg-background/80 p-3 rounded-xl border border-border/50">
+                  <span className="h-1.5 w-1.5 rounded-full bg-primary mt-1.5 shrink-0" />
+                  <p className="leading-relaxed">{rec}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Tab Panel: Geral */}
       {activeTab === 'geral' && (

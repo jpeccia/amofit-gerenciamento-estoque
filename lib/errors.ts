@@ -35,6 +35,9 @@ export const ERROR_CATALOG = {
   SALES_UPDATE_409: { status: 409, label: 'Conflict', userMessage: 'Estoque insuficiente para aumentar a quantidade.' },
   SALES_UPDATE_500: { status: 500, label: 'InternalServerError', userMessage: 'Não foi possível atualizar a venda.' },
   SALES_CLEAR_500: { status: 500, label: 'InternalServerError', userMessage: 'Não foi possível zerar o caixa.' },
+  CASH_CLOSE_400: { status: 400, label: 'BadRequest', userMessage: 'Dados do fechamento de caixa inválidos.' },
+  CASH_CLOSE_500: { status: 500, label: 'InternalServerError', userMessage: 'Não foi possível registrar o fechamento do caixa.' },
+  CASH_FETCH_500: { status: 500, label: 'InternalServerError', userMessage: 'Não foi possível carregar o histórico de caixas.' },
 } as const
 
 export type ErrorCode = keyof typeof ERROR_CATALOG

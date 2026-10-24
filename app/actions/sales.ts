@@ -2,11 +2,11 @@
 
 import { auth } from '@/lib/auth'
 import { db } from '@/lib/db'
-import { products, sales } from '@/lib/db/schema'
-import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm'
+import { products, sales, cashClosures } from '@/lib/db/schema'
+import { and, desc, eq, gte, isNull, sql, inArray } from 'drizzle-orm'
 import { headers } from 'next/headers'
 import { revalidatePath } from 'next/cache'
-import { PAYMENT_METHODS } from '@/lib/constants'
+import { PAYMENT_METHODS, type CashClosure, type Movement, type Summary } from '@/lib/constants'
 import { randomUUID } from 'crypto'
 
 async function getUserId() {
@@ -330,75 +330,134 @@ export async function registerReturn(input: {
   revalidatePath('/')
 }
 
-export async function getTodaySummary() {
+interface MovementMetricRecord {
+  id: number
+  productId: number | null
+  type: string
+  total: string
+  quantity: number
+  unitCost: string | null
+  paymentMethod: string
+  paymentStatus: string
+  amountPaid: string | null
+  saleGroupId: string | null
+}
+
+/**
+ * Pure calculation function that determines monetary, inventory, and payment metrics.
+ *
+ * @param records Collection of movement records.
+ * @param costMap Mapping of product IDs to unit cost prices.
+ * @returns Summary metrics aggregate.
+ */
+function computeMetricsFromMovements(
+  records: MovementMetricRecord[],
+  costMap: Map<number, number>
+): Summary {
+  const uniqueSaleGroups = new Set<string>()
+  let totalSales = 0
+  let countSales = 0
+  let countReturns = 0
+  let itemsSold = 0
+  let totalPending = 0
+  let costOfSold = 0
+  let restockPurchases = 0
+  const paymentBreakdown = { Pix: 0, 'Cartão': 0, Dinheiro: 0 }
+
+  for (const m of records) {
+    const unitC = m.unitCost ? Number(m.unitCost) : (m.productId ? costMap.get(m.productId) ?? 0 : 0)
+    if (m.type === 'sale') {
+      const val = Number(m.total)
+      totalSales += val
+      itemsSold += m.quantity
+      costOfSold += unitC * m.quantity
+      if (m.paymentStatus === 'pending') {
+        totalPending += val - Number(m.amountPaid || 0)
+      }
+      if (m.paymentMethod === 'Pix') {
+        paymentBreakdown.Pix += val
+      } else if (m.paymentMethod === 'Cartão') {
+        paymentBreakdown['Cartão'] += val
+      } else if (m.paymentMethod === 'Dinheiro') {
+        paymentBreakdown.Dinheiro += val
+      }
+      const groupKey = m.saleGroupId || `single-${m.id}`
+      if (!uniqueSaleGroups.has(groupKey)) {
+        uniqueSaleGroups.add(groupKey)
+        countSales += 1
+      }
+    } else if (m.type === 'return') {
+      countReturns += 1
+    } else if (m.type === 'restock') {
+      restockPurchases += unitC * m.quantity
+    }
+  }
+
+  const totalPurchases = costOfSold + restockPurchases
+  const netProfit = totalSales - totalPurchases
+
+  return {
+    totalSales,
+    totalPurchases,
+    netProfit,
+    countSales,
+    countReturns,
+    itemsSold,
+    totalPending,
+    paymentBreakdown,
+    costOfSold,
+    restockPurchases,
+  }
+}
+
+/**
+ * Retrieves the daily summary metrics for currently unclosed transactions of the authenticated user.
+ *
+ * @returns A promise resolving to the summary metrics object.
+ */
+export async function getTodaySummary(): Promise<Summary> {
   try {
     const userId = await getUserId()
 
-    const todayMovements = await db
-      .select({
-        id: sales.id,
-        type: sales.type,
-        total: sales.total,
-        quantity: sales.quantity,
-        paymentMethod: sales.paymentMethod,
-        paymentStatus: sales.paymentStatus,
-        amountPaid: sales.amountPaid,
-        saleGroupId: sales.saleGroupId,
-      })
-      .from(sales)
-      .where(
-        and(
-          eq(sales.userId, userId),
-          isNull(sales.deletedAt)
-        )
-      )
+    const [todayMovements, userProducts] = await Promise.all([
+      db
+        .select({
+          id: sales.id,
+          productId: sales.productId,
+          type: sales.type,
+          total: sales.total,
+          quantity: sales.quantity,
+          unitCost: sales.unitCost,
+          paymentMethod: sales.paymentMethod,
+          paymentStatus: sales.paymentStatus,
+          amountPaid: sales.amountPaid,
+          saleGroupId: sales.saleGroupId,
+        })
+        .from(sales)
+        .where(
+          and(
+            eq(sales.userId, userId),
+            isNull(sales.deletedAt),
+            isNull(sales.cashClosedAt)
+          )
+        ),
+      db
+        .select({
+          id: products.id,
+          costPrice: products.costPrice,
+        })
+        .from(products)
+        .where(eq(products.userId, userId)),
+    ])
 
-    const uniqueSaleGroups = new Set<string>()
-    let totalSales = 0
-    let countSales = 0
-    let countReturns = 0
-    let itemsSold = 0
-    let totalPending = 0
-    const paymentBreakdown = {
-      Pix: 0,
-      'Cartão': 0,
-      Dinheiro: 0,
-    }
-
-    for (const m of todayMovements) {
-      if (m.type === 'sale') {
-        const val = Number(m.total)
-        totalSales += val
-        itemsSold += m.quantity
-        if (m.paymentStatus === 'pending') {
-          totalPending += (val - Number(m.amountPaid || 0))
-        }
-        if (m.paymentMethod === 'Pix') {
-          paymentBreakdown.Pix += val
-        } else if (m.paymentMethod === 'Cartão') {
-          paymentBreakdown['Cartão'] += val
-        } else if (m.paymentMethod === 'Dinheiro') {
-          paymentBreakdown.Dinheiro += val
-        }
-
-        const groupKey = m.saleGroupId || `single-${m.id}`
-        if (!uniqueSaleGroups.has(groupKey)) {
-          uniqueSaleGroups.add(groupKey)
-          countSales += 1
-        }
-      } else if (m.type === 'return') {
-        countReturns += 1
+    const costMap = new Map<number, number>()
+    for (const p of userProducts) {
+      if (p.costPrice) {
+        costMap.set(p.id, Number(p.costPrice))
       }
     }
 
-    return {
-      totalSales,
-      countSales,
-      countReturns,
-      itemsSold,
-      totalPending,
-      paymentBreakdown,
-    }
+    return computeMetricsFromMovements(todayMovements, costMap)
   } catch (err) {
     const internalLog = {
       type: 'https://errors.amofit.com.br/database-connection-error',
@@ -419,6 +478,8 @@ export async function getTodaySummary() {
     )
     return {
       totalSales: 0,
+      totalPurchases: 0,
+      netProfit: 0,
       countSales: 0,
       countReturns: 0,
       itemsSold: 0,
@@ -428,6 +489,8 @@ export async function getTodaySummary() {
         'Cartão': 0,
         Dinheiro: 0,
       },
+      costOfSold: 0,
+      restockPurchases: 0,
     }
   }
 }
@@ -643,13 +706,89 @@ export async function undoMovement(movementId: number): Promise<{
 }
 
 /**
- * Deletes all sales and returns registered on the current day for the authenticated user,
- * effectively resetting the daily cash register faturamento to zero.
+ * Retrieves all sales from the current unclosed cash register session for the authenticated user.
  *
- * @returns A promise resolving to an object indicating success or failure.
+ * @returns A promise resolving to an array of today's open sales.
  */
-export async function clearTodaySales(): Promise<{
+export async function getTodaySales(): Promise<Movement[]> {
+  try {
+    const userId = await getUserId()
+    return await db
+      .select()
+      .from(sales)
+      .where(
+        and(
+          eq(sales.userId, userId),
+          eq(sales.type, 'sale'),
+          isNull(sales.deletedAt),
+          isNull(sales.cashClosedAt)
+        )
+      )
+      .orderBy(desc(sales.createdAt))
+  } catch (err) {
+    const traceId = Math.random().toString(36).substring(2, 15)
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: 'warn',
+        service_name: 'sales-service',
+        message: 'Returning empty daily sales because database query failed',
+        trace_id: traceId,
+      })
+    )
+    return []
+  }
+}
+
+/**
+ * Retrieves all registered cash register closures for the authenticated user ordered newest first.
+ *
+ * @returns A promise resolving to an array of cash closure records.
+ */
+export async function getCashClosures(): Promise<CashClosure[]> {
+  try {
+    const userId = await getUserId()
+    const records = await db
+      .select()
+      .from(cashClosures)
+      .where(eq(cashClosures.userId, userId))
+      .orderBy(desc(cashClosures.closedAt))
+
+    return records.map((r) => ({
+      ...r,
+      totalSales: r.totalSales,
+      totalPurchases: r.totalPurchases,
+      netBalance: r.netBalance,
+      totalCash: r.totalCash,
+      totalPix: r.totalPix,
+      totalCard: r.totalCard,
+      totalPending: r.totalPending,
+    }))
+  } catch (err) {
+    const traceId = Math.random().toString(36).substring(2, 15)
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: 'warn',
+        service_name: 'sales-service',
+        message: 'Returning empty cash closures list because database query failed',
+        trace_id: traceId,
+      })
+    )
+    return []
+  }
+}
+
+/**
+ * Closes the active daily cash register session, recording an immutable ledger snapshot
+ * and stamping all active sales as closed.
+ *
+ * @param notes Optional notes or observations for this cash register closure.
+ * @returns A promise resolving to success indicator and the newly created cash closure.
+ */
+export async function closeCashRegister(notes?: string): Promise<{
   success: boolean
+  data?: CashClosure
   error?: {
     error: string
     message: string
@@ -660,21 +799,14 @@ export async function clearTodaySales(): Promise<{
   try {
     userId = await getUserId()
   } catch (err) {
-    const internalLog = {
-      type: 'https://errors.amofit.com.br/unauthorized',
-      title: 'Unauthorized Access',
-      detail: 'Authentication required to clear today sales',
-      instance: '/app/actions/sales/clearTodaySales',
-      trace_id: Math.random().toString(36).substring(2, 15),
-      stack_trace: err instanceof Error ? err.stack : undefined,
-    }
+    const traceId = Math.random().toString(36).substring(2, 15)
     console.error(
       JSON.stringify({
+        timestamp: new Date().toISOString(),
         level: 'error',
         service_name: 'sales-service',
-        message: 'Authentication failure in clearTodaySales',
-        trace_id: internalLog.trace_id,
-        error_details: internalLog,
+        message: 'Authentication failure in closeCashRegister',
+        trace_id: traceId,
       })
     )
     return {
@@ -688,39 +820,108 @@ export async function clearTodaySales(): Promise<{
   }
 
   try {
-    const startOfDay = new Date()
-    startOfDay.setHours(0, 0, 0, 0)
+    const now = new Date()
 
-    await db
-      .update(sales)
-      .set({ deletedAt: new Date() })
-      .where(
-        and(
-          eq(sales.userId, userId),
-          gte(sales.createdAt, startOfDay),
-          isNull(sales.deletedAt)
-        )
-      )
+    const result = await db.transaction(async (tx) => {
+      const [unclosedSales, userProducts] = await Promise.all([
+        tx
+          .select()
+          .from(sales)
+          .where(
+            and(
+              eq(sales.userId, userId),
+              isNull(sales.deletedAt),
+              isNull(sales.cashClosedAt)
+            )
+          )
+          .orderBy(desc(sales.createdAt)),
+        tx
+          .select({
+            id: products.id,
+            costPrice: products.costPrice,
+          })
+          .from(products)
+          .where(eq(products.userId, userId)),
+      ])
+
+      const costMap = new Map<number, number>()
+      for (const p of userProducts) {
+        if (p.costPrice) {
+          costMap.set(p.id, Number(p.costPrice))
+        }
+      }
+
+      const metrics = computeMetricsFromMovements(unclosedSales, costMap)
+      const salesOnly = unclosedSales.filter((m) => m.type === 'sale')
+      const openingDate = unclosedSales.length > 0
+        ? new Date(unclosedSales[unclosedSales.length - 1].createdAt)
+        : now
+
+      const [inserted] = await tx
+        .insert(cashClosures)
+        .values({
+          userId,
+          closedAt: now,
+          openingDate,
+          closingDate: now,
+          totalSales: metrics.totalSales.toFixed(2),
+          totalPurchases: metrics.totalPurchases.toFixed(2),
+          netBalance: metrics.netProfit.toFixed(2),
+          totalCash: metrics.paymentBreakdown.Dinheiro.toFixed(2),
+          totalPix: metrics.paymentBreakdown.Pix.toFixed(2),
+          totalCard: metrics.paymentBreakdown['Cartão'].toFixed(2),
+          totalPending: metrics.totalPending.toFixed(2),
+          itemsSold: metrics.itemsSold,
+          salesCount: metrics.countSales,
+          salesSnapshot: JSON.stringify(salesOnly),
+          notes: notes?.trim() || null,
+        })
+        .returning()
+
+      if (unclosedSales.length > 0) {
+        await tx
+          .update(sales)
+          .set({
+            cashClosedAt: now,
+            cashClosureId: inserted.id,
+          })
+          .where(
+            and(
+              eq(sales.userId, userId),
+              isNull(sales.deletedAt),
+              isNull(sales.cashClosedAt)
+            )
+          )
+      }
+
+      return inserted
+    })
+
+    const traceId = Math.random().toString(36).substring(2, 15)
+    console.log(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: 'info',
+        service_name: 'sales-service',
+        message: 'Daily cash register closed and registered successfully',
+        trace_id: traceId,
+        closure_id: result.id,
+        sales_count: result.salesCount,
+      })
+    )
 
     revalidatePath('/')
-    return { success: true }
+    return { success: true, data: result }
   } catch (err) {
-    const internalLog = {
-      type: 'https://errors.amofit.com.br/database-error',
-      title: 'Database Clear Error',
-      detail: 'Failed to delete daily sales records',
-      instance: '/app/actions/sales/clearTodaySales',
-      trace_id: Math.random().toString(36).substring(2, 15),
-      stack_trace: err instanceof Error ? err.stack : undefined,
-    }
-
+    const traceId = Math.random().toString(36).substring(2, 15)
     console.error(
       JSON.stringify({
+        timestamp: new Date().toISOString(),
         level: 'error',
         service_name: 'sales-service',
-        message: 'Database deletion failed in clearTodaySales',
-        trace_id: internalLog.trace_id,
-        error_details: internalLog,
+        message: 'Failed to close daily cash register in transaction',
+        trace_id: traceId,
+        error: err instanceof Error ? err.message : String(err),
       })
     )
 
@@ -728,11 +929,28 @@ export async function clearTodaySales(): Promise<{
       success: false,
       error: {
         error: 'InternalServerError',
-        message: 'SALES_CLEAR_500',
+        message: 'CASH_CLOSE_500',
         statusCode: 500,
       },
     }
   }
+}
+
+/**
+ * Resets the daily cash register by recording a closure snapshot and resetting metrics.
+ * Preserves backwards compatibility for existing invocation points.
+ *
+ * @returns A promise resolving to an object indicating success or failure.
+ */
+export async function clearTodaySales(): Promise<{
+  success: boolean
+  error?: {
+    error: string
+    message: string
+    statusCode: number
+  }
+}> {
+  return await closeCashRegister('Fechamento de caixa diário')
 }
 
 /**

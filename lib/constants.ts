@@ -49,6 +49,8 @@ export type Movement = {
   saleGroupId?: string | null
   deletedAt?: Date | null
   paidAt?: Date | null
+  cashClosureId?: number | null
+  cashClosedAt?: Date | null
   createdAt: Date
 }
 
@@ -57,6 +59,8 @@ export type Movement = {
  */
 export type Summary = {
   totalSales: number
+  totalPurchases: number
+  netProfit: number
   countSales: number
   countReturns: number
   itemsSold: number
@@ -66,6 +70,31 @@ export type Summary = {
     'Cartão': number
     Dinheiro: number
   }
+  costOfSold: number
+  restockPurchases: number
+}
+
+/**
+ * Represents an immutable snapshot of a closed daily cash register session.
+ */
+export type CashClosure = {
+  id: number
+  userId: string
+  closedAt: Date
+  openingDate: Date
+  closingDate: Date
+  totalSales: string
+  totalPurchases: string
+  netBalance: string
+  totalCash: string
+  totalPix: string
+  totalCard: string
+  totalPending: string
+  itemsSold: number
+  salesCount: number
+  salesSnapshot: string
+  notes?: string | null
+  createdAt: Date
 }
 
 export function formatBRL(value: number): string {

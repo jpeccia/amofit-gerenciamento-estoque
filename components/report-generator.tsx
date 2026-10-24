@@ -2,7 +2,7 @@
 
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
-import { formatBRL, type Movement, type Product } from '@/lib/constants'
+import { formatBRL, type Movement, type Product, type CashClosure } from '@/lib/constants'
 
 /**
  * Formats a Date to a full Brazilian date/time string.
@@ -33,6 +33,14 @@ function formatShortDate(date: Date): string {
     year: 'numeric',
   }).format(new Date(date))
 }
+
+const PURPLE: [number, number, number] = [107, 33, 168]
+const PURPLE_LIGHT: [number, number, number] = [245, 238, 255]
+const AMBER: [number, number, number] = [217, 119, 6]
+const GREEN: [number, number, number] = [16, 185, 129]
+const GRAY: [number, number, number] = [100, 116, 139]
+const WHITE: [number, number, number] = [255, 255, 255]
+const DARK: [number, number, number] = [30, 41, 59]
 
 /**
  * Formats a number to a BRL-compatible CSV value using comma as decimal separator.
@@ -221,15 +229,6 @@ export function generateReportPDF(
   const pageWidth = doc.internal.pageSize.getWidth()
   const salesItems = flattenSalesForExport(allSales)
   const now = formatFullDate(new Date())
-
-  // Brand Palette
-  const PURPLE = [107, 33, 168] as [number, number, number] // #6B21A8
-  const PURPLE_LIGHT = [245, 238, 255] as [number, number, number]
-  const AMBER = [217, 119, 6] as [number, number, number]
-  const GREEN = [16, 185, 129] as [number, number, number]
-  const GRAY = [100, 116, 139] as [number, number, number]
-  const WHITE = [255, 255, 255] as [number, number, number]
-  const DARK = [30, 41, 59] as [number, number, number]
 
   const totalRevenue = salesItems.reduce((s, m) => s + Number(m.total), 0)
   const totalReceived = salesItems.reduce((s, m) => s + Number(m.amountPaid || 0), 0)
@@ -592,4 +591,321 @@ export function generateReportPDF(
   }
 
   doc.save(`relatorio_amofit_${new Date().toISOString().slice(0, 10)}.pdf`)
+}
+
+/**
+ * Generates and downloads a PDF receipt for a registered cash closure session.
+ *
+ * @param closure The cash closure record containing financial aggregates and snapshot.
+ */
+export function generateCashClosurePDF(closure: CashClosure): void {
+  const doc = new jsPDF()
+  const pageWidth = doc.internal.pageSize.getWidth()
+  const nowStr = formatFullDate(new Date(closure.closedAt))
+
+  doc.setFillColor(...PURPLE)
+  doc.rect(0, 0, pageWidth, 34, 'F')
+
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(18)
+  doc.setTextColor(...WHITE)
+  doc.text('AMÔFIT', 14, 16)
+
+  doc.setFontSize(10)
+  doc.setFont('helvetica', 'normal')
+  doc.text('COMPROVANTE DE FECHAMENTO DE CAIXA', 14, 24)
+
+  doc.setFontSize(8)
+  doc.setTextColor(230, 220, 250)
+  doc.text(`Fechado em: ${nowStr}`, pageWidth - 14, 24, { align: 'right' })
+
+  let yPos = 44
+
+  const summaryData = [
+    ['Total de Vendas do Dia', formatBRL(Number(closure.totalSales))],
+    ['Total de Compras / Custos', formatBRL(Number(closure.totalPurchases))],
+    ['Saldo Líquido / Lucro do Dia', formatBRL(Number(closure.netBalance))],
+    ['Recebido via Pix', formatBRL(Number(closure.totalPix))],
+    ['Recebido via Cartão', formatBRL(Number(closure.totalCard))],
+    ['Recebido em Dinheiro', formatBRL(Number(closure.totalCash))],
+    ['Total Pendente (Fiados do Dia)', formatBRL(Number(closure.totalPending))],
+    ['Quantidade de Vendas', `${closure.salesCount} vendas`],
+    ['Total de Peças Vendidas', `${closure.itemsSold} peças`],
+    ['Observações', closure.notes || 'Nenhuma observação registrada'],
+  ]
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [['Resumo Financeiro do Caixa', 'Valor']],
+    body: summaryData,
+    theme: 'grid',
+    margin: { left: 14, right: 14 },
+    headStyles: { fillColor: PURPLE, textColor: WHITE, fontStyle: 'bold', fontSize: 9 },
+    bodyStyles: { fontSize: 8.5, textColor: DARK },
+    alternateRowStyles: { fillColor: [250, 246, 255] },
+    columnStyles: {
+      0: { fontStyle: 'bold', cellWidth: 90 },
+      1: { halign: 'right', fontStyle: 'bold' },
+    },
+  })
+
+  let salesList: Movement[] = []
+  try {
+    salesList = JSON.parse(closure.salesSnapshot || '[]')
+  } catch {
+    salesList = []
+  }
+
+  yPos = (doc as any).lastAutoTable.finalY + 12
+
+  if (salesList.length > 0) {
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(11)
+    doc.setTextColor(...PURPLE)
+    doc.text('HISTÓRICO DE VENDAS REGISTRADAS NO DIA', 14, yPos)
+    yPos += 4
+
+    const salesTableData = salesList.map((s) => [
+      formatFullDate(new Date(s.createdAt)),
+      s.customerName || 'Cliente Balcão',
+      s.productName,
+      s.size,
+      String(s.quantity),
+      formatBRL(Number(s.unitPrice)),
+      formatBRL(Number(s.total)),
+      s.paymentMethod,
+      s.paymentStatus === 'paid' ? 'Pago' : 'Pendente',
+    ])
+
+    autoTable(doc, {
+      startY: yPos,
+      head: [['Data/Hora', 'Cliente', 'Produto', 'Tam', 'Qtd', 'Unitário', 'Total', 'Pagamento', 'Status']],
+      body: salesTableData,
+      theme: 'striped',
+      margin: { left: 14, right: 14 },
+      headStyles: { fillColor: PURPLE, textColor: WHITE, fontStyle: 'bold', fontSize: 8 },
+      bodyStyles: { fontSize: 7.5, textColor: DARK },
+      alternateRowStyles: { fillColor: [250, 246, 255] },
+    })
+  }
+
+  const dateSlug = new Date(closure.closedAt).toISOString().slice(0, 10)
+  doc.save(`fechamento_caixa_${dateSlug}_id${closure.id}.pdf`)
+}
+
+/**
+ * Generates and downloads a dedicated Product Inventory and Stock Count PDF.
+ * Highlights category quantity subtotals (e.g. 20 pieces of sets) and itemized lists.
+ *
+ * @param products Collection of products to include in inventory report.
+ * @param filterCategory Optional category filter label applied.
+ */
+export function generateProductsInventoryPDF(
+  products: Product[],
+  filterCategory?: string
+): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+  const pageWidth = doc.internal.pageSize.getWidth()
+  const now = formatFullDate(new Date())
+
+  const totalUnits = products.reduce((sum, p) => sum + p.quantity, 0)
+  const totalValue = products.reduce((sum, p) => sum + Number(p.price) * p.quantity, 0)
+  const totalCost = products.reduce(
+    (sum, p) => sum + (p.costPrice ? Number(p.costPrice) * p.quantity : 0),
+    0
+  )
+
+  doc.setFillColor(...PURPLE)
+  doc.rect(0, 0, pageWidth, 36, 'F')
+
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(18)
+  doc.setTextColor(...WHITE)
+  doc.text('AMÔFIT', 14, 16)
+
+  doc.setFontSize(10)
+  doc.setFont('helvetica', 'normal')
+  const titleText = filterCategory
+    ? `INVENTÁRIO DE ESTOQUE — CATEGORIA: ${filterCategory.toUpperCase()}`
+    : 'RELATÓRIO DE INVENTÁRIO & CONTAGEM DE ESTOQUE'
+  doc.text(titleText, 14, 24)
+
+  doc.setFontSize(8)
+  doc.setTextColor(230, 220, 250)
+  doc.text(`Data de Emissão: ${now}`, pageWidth - 14, 24, { align: 'right' })
+
+  let yPos = 46
+
+  const categoryMap = new Map<string, { qty: number; value: number; cost: number; count: number }>()
+  for (const p of products) {
+    const entry = categoryMap.get(p.category) || { qty: 0, value: 0, cost: 0, count: 0 }
+    entry.qty += p.quantity
+    entry.value += Number(p.price) * p.quantity
+    entry.cost += (p.costPrice ? Number(p.costPrice) : 0) * p.quantity
+    entry.count += 1
+    categoryMap.set(p.category, entry)
+  }
+
+  const categoryRows = Array.from(categoryMap.entries())
+    .sort((a, b) => b[1].qty - a[1].qty)
+    .map(([cat, data]) => {
+      const pct = totalUnits > 0 ? ((data.qty / totalUnits) * 100).toFixed(1) : '0.0'
+      return [
+        cat,
+        `${data.qty} peças`,
+        `${data.count} modelos`,
+        formatBRL(data.value),
+        data.cost > 0 ? formatBRL(data.cost) : '—',
+        `${pct}%`,
+      ]
+    })
+
+  categoryRows.push([
+    'TOTAL GERAL',
+    `${totalUnits} peças`,
+    `${products.length} itens`,
+    formatBRL(totalValue),
+    totalCost > 0 ? formatBRL(totalCost) : '—',
+    '100%',
+  ])
+
+  doc.setFillColor(...PURPLE_LIGHT)
+  doc.roundedRect(14, yPos - 4, pageWidth - 28, 9, 2, 2, 'F')
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(9.5)
+  doc.setTextColor(...PURPLE)
+  doc.text('1. QUANTIDADE DE PEÇAS POR CATEGORIA (RESUMO DE ARARA)', 18, yPos + 2)
+  yPos += 8
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [['Categoria', 'Qtd em Estoque', 'Variedade', 'Valor Venda (R$)', 'Custo Total (R$)', '% Estoque']],
+    body: categoryRows,
+    theme: 'grid',
+    margin: { left: 14, right: 14 },
+    headStyles: { fillColor: PURPLE, textColor: WHITE, fontStyle: 'bold', fontSize: 8 },
+    bodyStyles: { fontSize: 7.5, textColor: DARK },
+    alternateRowStyles: { fillColor: [250, 246, 255] },
+    columnStyles: {
+      0: { fontStyle: 'bold', cellWidth: 40 },
+      1: { fontStyle: 'bold', halign: 'right', cellWidth: 30 },
+      2: { halign: 'center', cellWidth: 26 },
+      3: { halign: 'right', cellWidth: 32 },
+      4: { halign: 'right', cellWidth: 32 },
+      5: { halign: 'center', cellWidth: 22 },
+    },
+    didParseCell: (data) => {
+      if (data.row.index === categoryRows.length - 1) {
+        data.cell.styles.fontStyle = 'bold'
+        data.cell.styles.fillColor = [240, 230, 255]
+      }
+    },
+  })
+
+  yPos = (doc as any).lastAutoTable.finalY + 8
+
+  const sizeMap = new Map<string, number>()
+  for (const p of products) {
+    sizeMap.set(p.size, (sizeMap.get(p.size) || 0) + p.quantity)
+  }
+
+  const sizeHeaders = Array.from(sizeMap.keys())
+  const sizeValues = sizeHeaders.map((sz) => `${sizeMap.get(sz)} un.`)
+
+  if (yPos > 240) {
+    doc.addPage()
+    yPos = 20
+  }
+
+  doc.setFillColor(...PURPLE_LIGHT)
+  doc.roundedRect(14, yPos - 4, pageWidth - 28, 9, 2, 2, 'F')
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(9.5)
+  doc.setTextColor(...PURPLE)
+  doc.text('2. DISTRIBUIÇÃO FÍSICA POR GRADE DE TAMANHO', 18, yPos + 2)
+  yPos += 8
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [sizeHeaders],
+    body: [sizeValues],
+    theme: 'grid',
+    margin: { left: 14, right: 14 },
+    headStyles: { fillColor: PURPLE, textColor: WHITE, fontStyle: 'bold', fontSize: 8, halign: 'center' },
+    bodyStyles: { fontSize: 8, textColor: DARK, fontStyle: 'bold', halign: 'center' },
+  })
+
+  yPos = (doc as any).lastAutoTable.finalY + 8
+
+  if (yPos > 210) {
+    doc.addPage()
+    yPos = 20
+  }
+
+  doc.setFillColor(...PURPLE_LIGHT)
+  doc.roundedRect(14, yPos - 4, pageWidth - 28, 9, 2, 2, 'F')
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(9.5)
+  doc.setTextColor(...PURPLE)
+  doc.text('3. DETALHAMENTO DE ITENS (CONFERÊNCIA DE ESTOQUE)', 18, yPos + 2)
+  yPos += 8
+
+  const itemRows = products.map((p) => [
+    p.name,
+    p.category,
+    p.size,
+    p.colors || '—',
+    p.sku || '—',
+    `${p.quantity} un.`,
+    formatBRL(Number(p.price)),
+    formatBRL(Number(p.price) * p.quantity),
+  ])
+
+  autoTable(doc, {
+    startY: yPos,
+    head: [['Produto', 'Categoria', 'Tam', 'Cores', 'SKU', 'Qtd Estoque', 'Preço Unit.', 'Total']],
+    body: itemRows,
+    theme: 'striped',
+    margin: { left: 14, right: 14 },
+    headStyles: { fillColor: PURPLE, textColor: WHITE, fontStyle: 'bold', fontSize: 8 },
+    bodyStyles: { fontSize: 7, textColor: DARK },
+    alternateRowStyles: { fillColor: [250, 246, 255] },
+    columnStyles: {
+      0: { cellWidth: 42 },
+      1: { cellWidth: 26 },
+      2: { cellWidth: 12, halign: 'center' },
+      3: { cellWidth: 26 },
+      4: { cellWidth: 20 },
+      5: { cellWidth: 18, halign: 'right', fontStyle: 'bold' },
+      6: { cellWidth: 20, halign: 'right' },
+      7: { cellWidth: 20, halign: 'right', fontStyle: 'bold' },
+    },
+    didParseCell: (data) => {
+      if (data.section === 'body' && data.column.index === 5) {
+        const p = products[data.row.index]
+        if (p && p.quantity < 3) {
+          data.cell.styles.textColor = [180, 80, 0]
+        }
+      }
+    },
+  })
+
+  const totalPages = doc.getNumberOfPages()
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7)
+    doc.setTextColor(...GRAY)
+    doc.text(
+      `AMÔFIT — SE AME. SE MOVA. — Inventário de Estoque — Página ${i} de ${totalPages}`,
+      pageWidth / 2,
+      doc.internal.pageSize.getHeight() - 7,
+      { align: 'center' }
+    )
+  }
+
+  const fileSlug = filterCategory
+    ? `inventario_estoque_${filterCategory.toLowerCase()}_${new Date().toISOString().slice(0, 10)}`
+    : `inventario_estoque_amofit_${new Date().toISOString().slice(0, 10)}`
+  doc.save(`${fileSlug}.pdf`)
 }
