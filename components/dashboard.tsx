@@ -1,20 +1,22 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   ShoppingBag,
   Undo2,
-  LogOut,
-  RefreshCw,
-  AlertTriangle,
-  Package,
-  QrCode,
   Receipt,
+  Search,
+  Wallet,
+  Package,
+  TrendingUp,
+  DollarSign,
+  Eye,
+  EyeOff,
+  QrCode,
+  ChevronRight,
 } from 'lucide-react'
 import { authClient } from '@/lib/auth-client'
-import { Button } from '@/components/ui/button'
-import { SummaryHeader } from '@/components/summary-header'
 import { StockList } from '@/components/stock-list'
 import { RecentMovements } from '@/components/recent-movements'
 import { Insights } from '@/components/insights'
@@ -27,41 +29,39 @@ import { EditProductDialog } from '@/components/edit-product-dialog'
 import { EditSaleDialog } from '@/components/edit-sale-dialog'
 import { PixConfigDialog } from '@/components/pix-config-dialog'
 import { CashRegisterDialog } from '@/components/cash-register-dialog'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-  DialogFooter,
-} from '@/components/ui/dialog'
-import { toast } from 'sonner'
+import { HomeSidebar, HomeBottomNav } from '@/components/home-nav'
+import { HomeMetaCard } from '@/components/home-meta-card'
 import {
   registerSale,
   registerReturn,
   undoMovement,
-  clearTodaySales,
   markSaleAsPaid,
   updateSale,
   closeCashRegister,
 } from '@/app/actions/sales'
 import { createProduct, adjustStock, deleteProduct, updateProduct } from '@/app/actions/products'
-import type { CashClosure, Movement, Product, Summary } from '@/lib/constants'
+import { formatBRL, type CashClosure, type Movement, type Product, type Summary } from '@/lib/constants'
 
+const BALANCE_KEY = 'amofit_show_balance'
+const LOW_STOCK_THRESHOLD = 3
 
+export interface MonthSummary {
+  totalSales: number
+  netProfit: number
+  itemsSold: number
+  countSales: number
+}
 
 /**
- * Main dashboard component rendering summary headers, quick actions,
- * stock tables, daily history list, and resets. Uses localStorage simulation fallback.
- * Aligning with visual branding constraints (turquoise accent & deep purple).
- *
- * @param props Default initial data sent from the Next.js server component.
- * @returns The rendered React element.
+ * Main dashboard — "Balcão + Meta" home. Quick sale on top, monthly goal in
+ * focus, day indicators, an attention block (fiados / low stock) and the
+ * operational lists. Desktop uses a left sidebar; mobile uses a bottom bar.
  */
 export function Dashboard({
   userName,
   products,
   summary,
+  monthSummary,
   movements,
   allSales,
   cashClosures = [],
@@ -69,6 +69,7 @@ export function Dashboard({
   userName: string
   products: Product[]
   summary: Summary
+  monthSummary: MonthSummary
   movements: Movement[]
   allSales: Movement[]
   cashClosures?: CashClosure[]
@@ -84,8 +85,43 @@ export function Dashboard({
   const [editSaleOpen, setEditSaleOpen] = useState(false)
   const [pixConfigOpen, setPixConfigOpen] = useState(false)
   const [cashRegisterOpen, setCashRegisterOpen] = useState(false)
-  const [isPending, startTransition] = useTransition()
+  const [showBalance, setShowBalance] = useState(true)
 
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(BALANCE_KEY)
+      if (saved !== null) setShowBalance(saved === 'true')
+    } catch {}
+  }, [])
+
+  function toggleBalance() {
+    setShowBalance((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem(BALANCE_KEY, String(next))
+      } catch {}
+      return next
+    })
+  }
+
+  const firstName = userName?.split(' ')[0] ?? ''
+
+  const mask = (v: number) => (showBalance ? formatBRL(v) : '••••••')
+
+  const pendingCount = useMemo(() => {
+    const groups = new Set<string>()
+    for (const s of allSales) {
+      if (s.type === 'sale' && s.paymentStatus === 'pending') {
+        groups.add(s.saleGroupId || `single-${s.id}`)
+      }
+    }
+    return groups.size
+  }, [allSales])
+
+  const lowStock = useMemo(
+    () => products.filter((p) => p.quantity <= LOW_STOCK_THRESHOLD),
+    [products]
+  )
 
   async function handleSignOut() {
     await authClient.signOut()
@@ -103,41 +139,20 @@ export function Dashboard({
     colors?: string
     sku?: string
   }) => {
-    try {
-      await createProduct(input)
-      router.refresh()
-    } catch (err) {
-      console.error('Failed to create product:', err)
-      throw err
-    }
+    await createProduct(input)
+    router.refresh()
   }
 
   const handleAdjustStock = async (id: number, delta: number) => {
-    try {
-      await adjustStock(id, delta)
-      router.refresh()
-    } catch (err) {
-      console.error('Failed to adjust stock:', err)
-      throw err
-    }
+    await adjustStock(id, delta)
+    router.refresh()
   }
 
   const handleDeleteProduct = async (id: number) => {
-    try {
-      await deleteProduct(id)
-      router.refresh()
-    } catch (err) {
-      console.error('Failed to delete product:', err)
-      throw err
-    }
+    await deleteProduct(id)
+    router.refresh()
   }
 
-  /**
-   * Updates a product's details both in the backend database and local state/storage.
-   *
-   * @param id The product database ID.
-   * @param input The updated values including name, category, size, price, and optional costPrice.
-   */
   const handleUpdateProduct = async (
     id: number,
     input: {
@@ -150,25 +165,10 @@ export function Dashboard({
       sku?: string
     }
   ) => {
-    try {
-      await updateProduct(id, input)
-      router.refresh()
-    } catch (err) {
-      console.error('Failed to update product:', err)
-      throw err
-    }
+    await updateProduct(id, input)
+    router.refresh()
   }
 
-  /**
-   * Registers a sale with multiple products, both syncing to backend (if online)
-   * and simulating locally for PWA/offline availability.
-   *
-   * @param items The array of selected items with their product IDs, quantities, and selected color.
-   * @param paymentMethod The selected payment method string.
-   * @param installments Optional number of installments for the sale.
-   * @param paymentStatus Optional payment status ('paid' or 'pending').
-   * @param customerName Optional name of the customer.
-   */
   const handleRegisterSale = async (
     items: {
       productId?: number | null
@@ -185,65 +185,38 @@ export function Dashboard({
     paymentStatus?: string,
     customerName?: string
   ) => {
-    try {
-      const response = await registerSale({
-        items,
-        paymentMethod,
-        installments,
-        paymentStatus,
-        customerName,
-      })
-      if (response && !response.success && response.error) {
-        throw new Error(response.error.message)
-      }
-      router.refresh()
-    } catch (err) {
-      console.error('Failed to register sale:', err)
-      throw err
+    const response = await registerSale({
+      items,
+      paymentMethod,
+      installments,
+      paymentStatus,
+      customerName,
+    })
+    if (response && !response.success && response.error) {
+      throw new Error(response.error.message)
     }
+    router.refresh()
   }
 
-  /**
-   * Marks a pending sale movement as paid in both the database and client-side storage.
-   * Can accept optional partial amount paid.
-   *
-   * @param saleId The database ID of the sale to be marked as paid.
-   * @param amount The optional amount received.
-   */
   const handleMarkSaleAsPaid = async (saleId: number, amount?: number) => {
-    try {
-      const response = await markSaleAsPaid(saleId, amount)
-      if (response && !response.success && response.error) {
-        throw new Error(response.error.message)
-      }
-      router.refresh()
-    } catch (err) {
-      console.error('Failed to mark sale as paid:', err)
-      throw err
+    const response = await markSaleAsPaid(saleId, amount)
+    if (response && !response.success && response.error) {
+      throw new Error(response.error.message)
     }
+    router.refresh()
   }
 
   const handleRegisterReturn = async (productId: number, qty: number) => {
-    try {
-      await registerReturn({ productId, quantity: qty })
-      router.refresh()
-    } catch (err) {
-      console.error('Failed to register return:', err)
-      throw err
-    }
+    await registerReturn({ productId, quantity: qty })
+    router.refresh()
   }
 
   const handleUndoMovement = async (movementId: number) => {
-    try {
-      const response = await undoMovement(movementId)
-      if (response && !response.success && response.error) {
-        throw new Error(response.error.message)
-      }
-      router.refresh()
-    } catch (err) {
-      console.error('Failed to undo movement:', err)
-      throw err
+    const response = await undoMovement(movementId)
+    if (response && !response.success && response.error) {
+      throw new Error(response.error.message)
     }
+    router.refresh()
   }
 
   const handleUpdateSale = async (
@@ -262,217 +235,242 @@ export function Dashboard({
       }[]
     }
   ) => {
-    try {
-      const response = await updateSale(saleId, input)
-      if (response && !response.success && response.error) {
-        throw new Error(response.error.message)
-      }
-      router.refresh()
-    } catch (err) {
-      console.error('Failed to update sale:', err)
-      throw err
+    const response = await updateSale(saleId, input)
+    if (response && !response.success && response.error) {
+      throw new Error(response.error.message)
     }
+    router.refresh()
   }
 
   const handleCloseCashRegister = async (notes?: string) => {
-    try {
-      const response = await closeCashRegister(notes)
-      if (response && !response.success && response.error) {
-        throw new Error(response.error.message)
-      }
-      router.refresh()
-    } catch (err) {
-      console.error('Failed to close cash register:', err)
-      throw err
+    const response = await closeCashRegister(notes)
+    if (response && !response.success && response.error) {
+      throw new Error(response.error.message)
     }
+    router.refresh()
+  }
+
+  const navHandlers = {
+    active: 'resumo' as const,
+    onResumo: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
+    onVendas: () => setSalesHistoryOpen(true),
+    onEstoque: () => setProductsListOpen(true),
+    onFiados: () => setSalesHistoryOpen(true),
+    onCaixa: () => setCashRegisterOpen(true),
   }
 
   return (
-    <div className="min-h-svh bg-background flex flex-col justify-between">
-      <div className="mx-auto w-full max-w-3xl px-4 pb-12 pt-6 flex-1">
-        <header className="mb-6 flex items-center justify-between">
+    <div className="min-h-svh bg-background lg:grid lg:grid-cols-[15rem_1fr]">
+      <HomeSidebar h={navHandlers} onPix={() => setPixConfigOpen(true)} onSignOut={handleSignOut} />
+
+      <div className="flex min-w-0 flex-col">
+        {/* Top bar (mobile shows logo; both show Pix + eye) */}
+        <header className="flex items-center justify-between gap-2 border-b border-border bg-card/60 px-4 py-3 lg:px-8">
           <div className="flex items-center gap-3">
             <img
               src="/logoamofit.jpeg"
               alt="AMÔFIT"
-              className="h-24 w-auto object-contain mix-blend-multiply"
+              className="h-14 w-auto object-contain mix-blend-multiply lg:hidden"
             />
+            <div className="hidden lg:block">
+              <p className="text-sm text-muted-foreground">
+                Olá{firstName ? `, ${firstName}` : ''} 👋
+              </p>
+              <h1 className="font-heading text-xl font-extrabold">Resumo de hoje</h1>
+            </div>
           </div>
           <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
+            <button
+              type="button"
+              onClick={toggleBalance}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
+              aria-label={showBalance ? 'Ocultar valores' : 'Mostrar valores'}
+              title={showBalance ? 'Ocultar valores' : 'Mostrar valores'}
+            >
+              {showBalance ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+            <button
+              type="button"
               onClick={() => setPixConfigOpen(true)}
-              className="border-emerald-500/30 text-emerald-600 hover:bg-emerald-500/10 hover:text-emerald-700 dark:text-emerald-400 gap-1.5 h-9 rounded-xl font-bold cursor-pointer shadow-sm"
-              title="Configurar Chave Pix da Loja"
+              className="flex h-9 items-center gap-1.5 rounded-xl border border-emerald-500/30 px-3 text-xs font-bold text-emerald-600 shadow-sm transition-colors hover:bg-emerald-500/10 dark:text-emerald-400 cursor-pointer lg:hidden"
+              title="Configurar Chave Pix"
             >
               <QrCode className="h-4 w-4" />
-              <span className="hidden sm:inline">Chave Pix</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={handleSignOut}
-              className="text-muted-foreground"
-            >
-              <LogOut className="h-4 w-4" />
-              <span className="sr-only sm:not-sr-only sm:ml-2">Sair</span>
-            </Button>
+              Pix
+            </button>
           </div>
         </header>
 
-        <SummaryHeader
-          userName={userName}
-          summary={summary}
-          onOpenCashRegister={() => setCashRegisterOpen(true)}
-        />
-
-        <section className="mt-6 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <button
-            type="button"
-            onClick={() => setSaleOpen(true)}
-            disabled={products.length === 0}
-            className="group flex items-center gap-4 rounded-2xl bg-gradient-to-br from-brand-purple to-primary p-5 text-left text-white shadow-lg shadow-primary/20 transition-all hover:scale-[1.01] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary-foreground/15">
-              <ShoppingBag className="h-6 w-6" />
-            </span>
-            <span>
-              <span className="block text-lg font-bold leading-tight">
-                Registrar Venda
+        <main className="mx-auto w-full max-w-5xl flex-1 px-4 pb-28 pt-5 lg:px-8 lg:pb-12">
+          {/* QUICK SALE */}
+          <div className="flex flex-col gap-3">
+            <button
+              type="button"
+              onClick={() => setSaleOpen(true)}
+              disabled={products.length === 0}
+              className="group flex items-center gap-4 rounded-2xl bg-gradient-to-br from-brand-purple to-primary p-5 text-left text-white shadow-lg shadow-primary/20 transition-all hover:scale-[1.005] active:scale-[0.995] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-white/15">
+                <ShoppingBag className="h-6 w-6" />
               </span>
-              <span className="block text-sm text-white/80 font-medium">
-                Dá baixa no estoque
+              <span>
+                <span className="block font-heading text-lg font-extrabold leading-tight">
+                  Registrar Venda
+                </span>
+                <span className="block text-sm font-medium text-white/85">
+                  Dá baixa no estoque · 1 ou vários itens
+                </span>
               </span>
-            </span>
-          </button>
+            </button>
 
-          <button
-            type="button"
-            onClick={() => setCashRegisterOpen(true)}
-            className="group flex items-center gap-4 rounded-2xl border border-border bg-card p-5 text-left text-card-foreground shadow-sm transition-all hover:border-primary/50 hover:bg-muted/40 active:scale-[0.99] cursor-pointer"
-          >
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <Receipt className="h-6 w-6" />
-            </span>
-            <span>
-              <span className="block text-lg font-bold leading-tight text-primary">
-                Caixa do Dia
-              </span>
-              <span className="block text-sm text-muted-foreground font-medium">
-                Zerar e histórico
-              </span>
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setSaleOpen(true)}
+              disabled={products.length === 0}
+              className="flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-left text-muted-foreground shadow-sm transition-colors hover:border-primary/40 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Search className="h-[18px] w-[18px]" />
+              <span className="text-sm">Buscar produto por nome ou código…</span>
+            </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => setReturnOpen(true)}
-            disabled={products.length === 0}
-            className="group flex items-center gap-4 rounded-2xl border border-border bg-card p-5 text-left text-card-foreground shadow-sm transition-all hover:border-primary/50 hover:bg-muted/40 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
-              <Undo2 className="h-6 w-6 text-brand-purple" />
-            </span>
-            <span>
-              <span className="block text-lg font-bold leading-tight text-brand-purple">
-                Registrar Retorno
-              </span>
-              <span className="block text-sm text-muted-foreground font-medium">
-                Item voltou pra arara
-              </span>
-            </span>
-          </button>
+          {/* META DO MÊS */}
+          <div className="mt-4">
+            <HomeMetaCard monthTotal={monthSummary.totalSales} isVisible={showBalance} />
+          </div>
 
-          <button
-            type="button"
-            onClick={() => setSalesHistoryOpen(true)}
-            className="group flex items-center gap-4 rounded-2xl border border-border bg-card p-5 text-left text-card-foreground shadow-sm transition-all hover:border-primary/50 hover:bg-muted/40 active:scale-[0.99]"
-          >
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
-              <ShoppingBag className="h-6 w-6 text-brand-purple" />
-            </span>
-            <span>
-              <span className="block text-lg font-bold leading-tight text-brand-purple">
-                Ver Vendas
-              </span>
-              <span className="block text-sm text-muted-foreground font-medium">
-                Histórico e fiados
-              </span>
-            </span>
-          </button>
+          {/* INDICADORES DO DIA */}
+          <section className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-2xl border border-primary/15 bg-primary/5 p-4">
+              <div className="flex items-center gap-1.5">
+                <TrendingUp className="h-4 w-4 text-primary" />
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-primary">
+                  Vendas do dia
+                </span>
+              </div>
+              <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums">
+                {mask(summary.totalSales)}
+              </p>
+              <p className="text-[11px] font-medium text-muted-foreground">
+                {summary.countSales} {summary.countSales === 1 ? 'venda' : 'vendas'} · {summary.itemsSold}{' '}
+                {summary.itemsSold === 1 ? 'peça' : 'peças'}
+              </p>
+            </div>
 
-          <button
-            type="button"
-            onClick={() => setProductsListOpen(true)}
-            className="group flex items-center gap-4 rounded-2xl border border-border bg-card p-5 text-left text-card-foreground shadow-sm transition-all hover:border-primary/50 hover:bg-muted/40 active:scale-[0.99]"
-          >
-            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-foreground">
-              <Package className="h-6 w-6 text-brand-purple" />
-            </span>
-            <span>
-              <span className="block text-lg font-bold leading-tight text-brand-purple">
-                Ver Produtos
-              </span>
-              <span className="block text-sm text-muted-foreground font-medium">
-                Tabela e estoque
-              </span>
-            </span>
-          </button>
-        </section>
+            <div className="rounded-2xl border border-emerald-500/15 bg-emerald-500/5 p-4">
+              <div className="flex items-center gap-1.5">
+                <DollarSign className="h-4 w-4 text-emerald-500" />
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                  Lucro líquido
+                </span>
+              </div>
+              <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">
+                {mask(summary.netProfit)}
+              </p>
+              <p className="text-[11px] font-medium text-muted-foreground">Vendas − custos (dia)</p>
+            </div>
 
-        <RecentHistory
-          movements={movements}
-          onUndoMovement={handleUndoMovement}
-          onMarkSaleAsPaid={handleMarkSaleAsPaid}
-        />
+            <div className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4">
+              <div className="flex items-center gap-1.5">
+                <Wallet className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                  A receber
+                </span>
+              </div>
+              <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
+                {mask(summary.totalPending)}
+              </p>
+              <p className="text-[11px] font-medium text-muted-foreground">
+                {pendingCount} {pendingCount === 1 ? 'fiado' : 'fiados'} em aberto
+              </p>
+            </div>
+          </section>
 
-        <StockList
-          products={products}
-          onAdjustStock={handleAdjustStock}
-          onDeleteProduct={handleDeleteProduct}
-          onAddProduct={handleAddProduct}
-          onEditProduct={(p) => {
-            setEditProduct(p)
-            setEditOpen(true)
-          }}
-        />
+          {/* PRECISA DE ATENÇÃO */}
+          {(pendingCount > 0 || lowStock.length > 0) && (
+            <section className="mt-5">
+              <h2 className="mb-2 px-0.5 font-heading text-sm font-extrabold">Precisa de atenção</h2>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {pendingCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSalesHistoryOpen(true)}
+                    className="flex items-center gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-4 text-left transition-colors hover:bg-amber-500/15 cursor-pointer"
+                  >
+                    <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-amber-500" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-extrabold text-amber-700 dark:text-amber-400">
+                        {pendingCount} {pendingCount === 1 ? 'fiado em aberto' : 'fiados em aberto'}
+                      </span>
+                      <span className="block text-[11px] text-muted-foreground">
+                        Cobrar pelo WhatsApp
+                      </span>
+                    </span>
+                    <span className="font-heading text-sm font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
+                      {mask(summary.totalPending)}
+                    </span>
+                    <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
+                  </button>
+                )}
 
-        <RecentMovements movements={movements} />
+                {lowStock.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setProductsListOpen(true)}
+                    className="flex items-center gap-3 rounded-2xl border border-destructive/25 bg-destructive/10 p-4 text-left transition-colors hover:bg-destructive/15 cursor-pointer"
+                  >
+                    <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-destructive" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-extrabold text-destructive">
+                        {lowStock.length} {lowStock.length === 1 ? 'produto acabando' : 'produtos acabando'}
+                      </span>
+                      <span className="block text-[11px] text-muted-foreground">
+                        Repor estoque (≤ {LOW_STOCK_THRESHOLD} un.)
+                      </span>
+                    </span>
+                    <Package className="h-4 w-4 shrink-0 text-destructive" />
+                  </button>
+                )}
+              </div>
+            </section>
+          )}
 
-        <Insights products={products} movements={allSales} />
+          {/* AÇÕES SECUNDÁRIAS */}
+          <section className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <QuickAction icon={<Receipt className="h-5 w-5" />} label="Caixa do dia" sub="Fechar e histórico" onClick={() => setCashRegisterOpen(true)} />
+            <QuickAction icon={<Undo2 className="h-5 w-5" />} label="Retorno" sub="Voltou pra arara" onClick={() => setReturnOpen(true)} disabled={products.length === 0} />
+            <QuickAction icon={<ShoppingBag className="h-5 w-5" />} label="Ver vendas" sub="Histórico e fiados" onClick={() => setSalesHistoryOpen(true)} />
+            <QuickAction icon={<Package className="h-5 w-5" />} label="Ver produtos" sub="Tabela e estoque" onClick={() => setProductsListOpen(true)} />
+          </section>
 
-        <div className="mt-12 flex justify-center">
-          <Button
-            variant="outline"
-            size="lg"
-            className="w-full sm:w-auto border-destructive/20 text-destructive hover:bg-destructive/10 hover:text-destructive gap-2 rounded-2xl h-12 px-6 font-bold cursor-pointer"
-            onClick={() => setCashRegisterOpen(true)}
-          >
-            <RefreshCw className="h-4 w-4" />
-            <span>Zerar Caixa / Iniciar Novo Dia</span>
-          </Button>
-        </div>
+          {/* LISTAS */}
+          <RecentHistory
+            movements={movements}
+            onUndoMovement={handleUndoMovement}
+            onMarkSaleAsPaid={handleMarkSaleAsPaid}
+          />
+
+          <StockList
+            products={products}
+            onAdjustStock={handleAdjustStock}
+            onDeleteProduct={handleDeleteProduct}
+            onAddProduct={handleAddProduct}
+            onEditProduct={(p) => {
+              setEditProduct(p)
+              setEditOpen(true)
+            }}
+          />
+
+          <RecentMovements movements={movements} />
+
+          <Insights products={products} movements={allSales} />
+        </main>
       </div>
 
-      <footer className="py-6 text-center border-t border-border bg-card/30">
-        <p className="font-serif text-sm text-muted-foreground/60 font-extrabold tracking-widest">
-          — SE AME. SE MOVA. —
-        </p>
-      </footer>
+      <HomeBottomNav h={navHandlers} />
 
-      <SaleDialog
-        open={saleOpen}
-        onOpenChange={setSaleOpen}
-        products={products}
-        onRegisterSale={handleRegisterSale}
-      />
-      <ReturnDialog
-        open={returnOpen}
-        onOpenChange={setReturnOpen}
-        products={products}
-        onRegisterReturn={handleRegisterReturn}
-      />
+      <SaleDialog open={saleOpen} onOpenChange={setSaleOpen} products={products} onRegisterSale={handleRegisterSale} />
+      <ReturnDialog open={returnOpen} onOpenChange={setReturnOpen} products={products} onRegisterReturn={handleRegisterReturn} />
       <SalesHistoryDialog
         open={salesHistoryOpen}
         onOpenChange={setSalesHistoryOpen}
@@ -496,32 +494,48 @@ export function Dashboard({
           setEditOpen(true)
         }}
       />
-      <EditProductDialog
-        open={editOpen}
-        onOpenChange={setEditOpen}
-        product={editProduct}
-        onUpdateProduct={handleUpdateProduct}
-      />
-      <EditSaleDialog
-        open={editSaleOpen}
-        onOpenChange={setEditSaleOpen}
-        sale={editSale}
-        products={products}
-        onUpdateSale={handleUpdateSale}
-      />
-      <PixConfigDialog
-        open={pixConfigOpen}
-        onOpenChange={setPixConfigOpen}
-      />
-
+      <EditProductDialog open={editOpen} onOpenChange={setEditOpen} product={editProduct} onUpdateProduct={handleUpdateProduct} />
+      <EditSaleDialog open={editSaleOpen} onOpenChange={setEditSaleOpen} sale={editSale} products={products} onUpdateSale={handleUpdateSale} />
+      <PixConfigDialog open={pixConfigOpen} onOpenChange={setPixConfigOpen} />
       <CashRegisterDialog
         open={cashRegisterOpen}
         onOpenChange={setCashRegisterOpen}
         summary={summary}
         todayMovements={movements}
-        cashClosures={cashClosures}
+        cashClosures={cashClosures as CashClosure[]}
         onCloseCashRegister={handleCloseCashRegister}
       />
     </div>
+  )
+}
+
+function QuickAction({
+  icon,
+  label,
+  sub,
+  onClick,
+  disabled,
+}: {
+  icon: React.ReactNode
+  label: string
+  sub: string
+  onClick: () => void
+  disabled?: boolean
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className="flex items-center gap-3 rounded-2xl border border-border bg-card p-3.5 text-left shadow-sm transition-all hover:border-primary/40 hover:bg-muted/40 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-accent text-brand-purple">
+        {icon}
+      </span>
+      <span className="min-w-0">
+        <span className="block text-sm font-extrabold text-brand-purple">{label}</span>
+        <span className="block truncate text-[11px] text-muted-foreground">{sub}</span>
+      </span>
+    </button>
   )
 }

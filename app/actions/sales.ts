@@ -495,6 +495,79 @@ export async function getTodaySummary(): Promise<Summary> {
   }
 }
 
+/**
+ * Retrieves the sales summary for the current calendar month.
+ * Unlike getTodaySummary, it is based on createdAt and ignores cash closures,
+ * so closing the daily register never resets these month-to-date totals.
+ *
+ * @returns A promise resolving to the month's total sales, net profit, items sold and sales count.
+ */
+export async function getMonthSummary(): Promise<{
+  totalSales: number
+  netProfit: number
+  itemsSold: number
+  countSales: number
+}> {
+  try {
+    const userId = await getUserId()
+    const now = new Date()
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+
+    const [monthMovements, userProducts] = await Promise.all([
+      db
+        .select({
+          id: sales.id,
+          productId: sales.productId,
+          type: sales.type,
+          total: sales.total,
+          quantity: sales.quantity,
+          unitCost: sales.unitCost,
+          paymentMethod: sales.paymentMethod,
+          paymentStatus: sales.paymentStatus,
+          amountPaid: sales.amountPaid,
+          saleGroupId: sales.saleGroupId,
+        })
+        .from(sales)
+        .where(
+          and(
+            eq(sales.userId, userId),
+            isNull(sales.deletedAt),
+            gte(sales.createdAt, monthStart)
+          )
+        ),
+      db
+        .select({ id: products.id, costPrice: products.costPrice })
+        .from(products)
+        .where(eq(products.userId, userId)),
+    ])
+
+    const costMap = new Map<number, number>()
+    for (const p of userProducts) {
+      if (p.costPrice) costMap.set(p.id, Number(p.costPrice))
+    }
+
+    const m = computeMetricsFromMovements(monthMovements, costMap)
+    return {
+      totalSales: m.totalSales,
+      netProfit: m.netProfit,
+      itemsSold: m.itemsSold,
+      countSales: m.countSales,
+    }
+  } catch (err) {
+    const traceId = Math.random().toString(36).substring(2, 15)
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: 'warn',
+        service_name: 'sales-service',
+        message: 'Returning empty month summary because database query failed',
+        trace_id: traceId,
+      })
+    )
+    return { totalSales: 0, netProfit: 0, itemsSold: 0, countSales: 0 }
+  }
+}
+
 export async function getRecentMovements(limit = 8) {
   try {
     const userId = await getUserId()
