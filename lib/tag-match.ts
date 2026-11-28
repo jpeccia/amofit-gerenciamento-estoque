@@ -14,6 +14,8 @@ export interface TagInfo {
   color: string | null
   ref: string | null
   size: string | null
+  /** Número impresso embaixo das barras (o mesmo do código de barras), quando dá para ler. */
+  code?: string | null
 }
 
 export interface MatchProduct {
@@ -78,15 +80,33 @@ export function parseTagText(raw: string): TagInfo {
       break
     }
   }
-  return { name, color, ref, size }
+  // Número embaixo das barras: uma linha só de dígitos (6 a 14), de preferência a última
+  let code: string | null = null
+  for (const l of lines) {
+    if (/\b(REF|TAM|COR)\b/i.test(l)) continue
+    const digits = l.replace(/[\s|.,'"`]/g, '')
+    const m = digits.match(/^[^0-9]{0,2}(\d{6,14})[^0-9]{0,2}$/)
+    if (m) code = m[1]
+  }
+  return { name, color, ref, size, code }
 }
 
 const words = (s: string) => normalizeName(s).split(/[^a-z0-9]+/).filter((w) => w.length > 1)
 
-/** Quanto dois textos se parecem (0 a 1), pelas palavras em comum. */
+/** Tipo da peça: aparece em muitos nomes e não diferencia um modelo do outro. */
+const GENERIC = new Set([
+  'top', 'conjunto', 'legging', 'calca', 'short', 'shorts', 'bermuda', 'camiseta', 'macaquito', 'macacao', 'regata',
+  'jaqueta', 'casaco', 'blusa', 'blusao', 'cropped', 'body', 'saia', 'baby', 'look', 'meia', 'bone', 'de', 'com',
+])
+
+/** Quanto dois textos se parecem (0 a 1), pelas palavras em comum (sem contar o tipo da peça). */
 export function similarity(a: string, b: string): number {
-  const wa = words(a)
-  const wb = words(b)
+  const strip = (ws: string[]) => {
+    const specific = ws.filter((w) => !GENERIC.has(w))
+    return specific.length > 0 ? specific : ws
+  }
+  const wa = strip(words(a))
+  const wb = strip(words(b))
   if (wa.length === 0 || wb.length === 0) return 0
   const setB = new Set(wb)
   let common = 0
@@ -99,7 +119,8 @@ function bestColor(tagColor: string | null, colors: string | null | undefined): 
     .split(',')
     .map((c) => c.trim())
     .filter(Boolean)
-  if (!tagColor) return { color: list[0] || null, ok: list.length <= 1 }
+  // Cor não lida: não dá ponto para nenhuma peça (antes favorecia quem tinha uma cor só)
+  if (!tagColor) return { color: list[0] || null, ok: false }
   if (list.length === 0) return { color: tagColor, ok: true }
   let best = list[0]
   let bestScore = -1

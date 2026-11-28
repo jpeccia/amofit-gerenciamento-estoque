@@ -6,6 +6,7 @@ import { Camera, Check, Loader2, Search, X } from 'lucide-react'
 import { CATEGORIES, SIZES, formatBRL, type Product } from '@/lib/constants'
 import { matchTag, parseTagText, type TagInfo, type TagMatch } from '@/lib/tag-match'
 import { normalizeName } from '@/lib/customers'
+import { modelKey, sizeOrder } from '@/lib/product-models'
 import { createProductFromTag, linkBarcode, type BarcodeMap } from '@/app/actions/barcodes'
 
 type Step = 'scanning' | 'reading' | 'known' | 'confirm' | 'alts' | 'new' | 'done'
@@ -46,6 +47,37 @@ function getOcr(): Promise<OcrWorker> {
       })
   }
   return ocrWorkerPromise
+}
+
+/** Lê o texto de uma imagem, com limite de tempo (a 1ª vez baixa o leitor e pode demorar). */
+async function ocrText(frame: HTMLCanvasElement, timeoutMs = 30000): Promise<string> {
+  const work = getOcr().then((w) => w.recognize(frame)).then((r) => r.data.text || '')
+  const timeout = new Promise<string>((_, reject) => setTimeout(() => reject(new Error('timeout')), timeoutMs))
+  return Promise.race([work, timeout])
+}
+
+/**
+ * Centro da imagem (onde fica a moldura), ampliado e em preto e branco com mais contraste:
+ * ajuda a ler o código e o texto com câmera de notebook ou etiqueta um pouco longe.
+ */
+function enhancedCrop(video: HTMLVideoElement): HTMLCanvasElement | null {
+  const w = video.videoWidth
+  const h = video.videoHeight
+  if (!w || !h) return null
+  const sx = Math.round(w * 0.1)
+  const sy = Math.round(h * 0.15)
+  const sw = w - sx * 2
+  const sh = h - sy * 2
+  const scale = Math.min(2, 1800 / sw)
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(sw * scale)
+  canvas.height = Math.round(sh * scale)
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+  ctx.filter = 'grayscale(1) contrast(1.6)'
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height)
+  return canvas
 }
 
 /** Câmera escolhida neste aparelho (guardada só no navegador dele). */
@@ -150,6 +182,8 @@ export function TagScanner({
   const [added, setAdded] = useState<{ product: Product; color: string | null } | null>(null)
   const [search, setSearch] = useState('')
   const [saving, setSaving] = useState(false)
+  // Tamanho confirmado (lido na etiqueta ou tocado pela pessoa)
+  const [sizeChosen, setSizeChosen] = useState(true)
   const [form, setForm] = useState({ name: '', sku: '', size: 'M', color: '', price: '', category: CATEGORIES[0] as string })
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
@@ -165,14 +199,14 @@ export function TagScanner({
       stopCamera()
       setCamError(null)
       const openStream = (video: MediaTrackConstraints) => navigator.mediaDevices.getUserMedia({ video, audio: false })
-      const fallback: MediaTrackConstraints = { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
+      const fallback: MediaTrackConstraints = { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('sem câmera')
         let stream: MediaStream
         let usedSaved = false
         if (deviceId) {
           try {
-            stream = await openStream({ deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } })
+            stream = await openStream({ deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } })
             usedSaved = true
           } catch {
             // A câmera lembrada não está ligada agora (ex.: celular desconectado): usa a normal
@@ -196,7 +230,7 @@ export function TagScanner({
             writeSavedCamera(same.deviceId, same.label)
             setCameraId(same.deviceId)
             stream.getTracks().forEach((t) => t.stop())
-            const again = await openStream({ deviceId: { exact: same.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } })
+            const again = await openStream({ deviceId: { exact: same.deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } })
             streamRef.current = again
             if (videoRef.current) {
               videoRef.current.srcObject = again
@@ -228,13 +262,15 @@ export function TagScanner({
   }, [open])
 
   // ---- O que fazer com um código lido ----------------------------------------------
+  // Cada leitura tem um número: se a pessoa "pular", a leitura de texto que chegar depois é ignorada
+  const readRunRef = useRef(0)
   const handleCode = useCallback(
-    async (raw: string, frame: HTMLCanvasElement | null) => {
+    async (raw: string, frame: HTMLCanvasElement | null, preInfo?: TagInfo) => {
       const c = raw.trim().replace(/\s+/g, '')
-      if (!c) return
+      if (!c && !preInfo) return
       setCode(c)
       navigator.vibrate?.(60)
-      const known = barcodes[c]
+      const known = c ? barcodes[c] : undefined
       const kp = known ? byId.get(known.productId) : undefined
       if (known && kp) {
         if (await onAdd(kp, known.color, { stockAdd })) {
@@ -248,19 +284,22 @@ export function TagScanner({
       }
       // Código novo: lê o texto da etiqueta para achar a peça
       setStep('reading')
-      let info: TagInfo = { name: null, color: null, ref: null, size: null }
-      if (frame) {
+      const run = ++readRunRef.current
+      let info: TagInfo = preInfo || { name: null, color: null, ref: null, size: null }
+      if (!preInfo && frame) {
         try {
-          const worker = await getOcr()
-          const { data } = await worker.recognize(frame)
-          info = parseTagText(data.text || '')
+          const text = await ocrText(frame)
+          info = parseTagText(text)
         } catch {
           // sem leitura de texto: a pessoa escolhe a peça
         }
       }
+      if (run !== readRunRef.current) return // a pessoa pulou
       setTag(info)
       const found = matchTag(info, products)
       setMatches(found)
+      // Tamanho lido e existente no app: já vem escolhido; senão a pessoa toca no tamanho
+      setSizeChosen(!!info.size && found.some((m) => m.sizeOk))
       if (found.length > 0) {
         const p = byId.get(found[0].product.id)!
         setPick({ product: p, color: found[0].color })
@@ -287,6 +326,7 @@ export function TagScanner({
   useEffect(() => {
     if (!open || step !== 'scanning') return
     let stopped = false
+    let n = 0
     const tick = async () => {
       if (stopped || busyRef.current) return
       const video = videoRef.current
@@ -294,16 +334,16 @@ export function TagScanner({
       busyRef.current = true
       try {
         if (!detectorRef.current) detectorRef.current = await makeDetector()
-        const found = await detectorRef.current.detect(video)
+        n++
+        // Alterna: imagem inteira e o centro recortado, ampliado e com mais contraste
+        // (ajuda câmera de notebook e etiqueta mais longe)
+        const crop = n % 2 === 0 ? enhancedCrop(video) : null
+        const found = await detectorRef.current.detect(crop || video)
         const value = found.find((f) => f.rawValue)?.rawValue
         if (value && !stopped) {
-          // Guarda a imagem da etiqueta para ler o texto, se o código for novo
-          const canvas = document.createElement('canvas')
-          canvas.width = video.videoWidth
-          canvas.height = video.videoHeight
-          canvas.getContext('2d')?.drawImage(video, 0, 0)
           stopped = true
-          await handleCode(value, canvas)
+          // Guarda a imagem da etiqueta para ler o texto, se o código for novo
+          await handleCode(value, crop || enhancedCrop(video))
         }
       } catch {
         // tenta de novo no próximo ciclo
@@ -311,12 +351,36 @@ export function TagScanner({
         busyRef.current = false
       }
     }
-    const id = window.setInterval(tick, 350)
+    const id = window.setInterval(tick, 300)
     return () => {
       stopped = true
       window.clearInterval(id)
     }
   }, [open, step, handleCode])
+
+  /** "Ler pela foto agora": lê o texto (inclusive o número embaixo das barras) sem esperar o código de barras. */
+  async function readFromPhoto() {
+    const video = videoRef.current
+    if (!video || video.readyState < 2) return
+    const frame = enhancedCrop(video)
+    if (!frame) return
+    setStep('reading')
+    const run = ++readRunRef.current
+    try {
+      const info = parseTagText(await ocrText(frame))
+      if (run !== readRunRef.current) return
+      if (!info.code && !info.ref && !info.name) {
+        toast.info('Não consegui ler a etiqueta. Aproxime e segure parado, ou digite o número.')
+        setStep('scanning')
+        return
+      }
+      await handleCode(info.code || '', frame, info)
+    } catch {
+      if (run !== readRunRef.current) return
+      toast.error('Não foi possível ler a etiqueta agora.')
+      setStep('scanning')
+    }
+  }
 
   function restart() {
     setTag(null)
@@ -336,9 +400,11 @@ export function TagScanner({
         toast.error(failMsg(pick.product))
         return
       }
-      const res = await linkBarcode(code, pick.product.id, pick.color)
-      if (res.success) onLinked(code, pick.product.id, pick.color)
-      else toast.warning(txt.linkedFail)
+      if (code) {
+        const res = await linkBarcode(code, pick.product.id, pick.color)
+        if (res.success) onLinked(code, pick.product.id, pick.color)
+        else toast.warning(txt.linkedFail)
+      }
       setAdded(pick)
       setStep('done')
     } finally {
@@ -392,6 +458,16 @@ export function TagScanner({
 
   if (!open) return null
 
+  // Outros tamanhos do mesmo modelo (mesma referência, ou mesmo nome)
+  const siblings = pick
+    ? products
+        .filter((p) =>
+          pick.product.sku && p.sku
+            ? p.sku.trim().toUpperCase() === pick.product.sku.trim().toUpperCase()
+            : modelKey(p.name) === modelKey(pick.product.name)
+        )
+        .sort((a, b) => sizeOrder(a.size) - sizeOrder(b.size))
+    : []
   const colorChoices = pick ? Array.from(new Set([...colorsOf(pick.product), ...(tag?.color ? [tag.color] : [])])) : []
   const mark = (ok: boolean) => (ok ? '✓' : '≠')
   const best = matches[0]
@@ -447,7 +523,7 @@ export function TagScanner({
           {camError
             ? camError
             : step === 'scanning'
-              ? 'Aponte para o código de barras da etiqueta (com o texto aparecendo)'
+              ? 'Aproxime a etiqueta (uns 10 cm) e segure parada, com o código e o texto aparecendo'
               : step === 'reading'
                 ? 'Lendo o texto da etiqueta…'
                 : `Código ${code}`}
@@ -485,10 +561,35 @@ export function TagScanner({
           </p>
         )}
 
+        {step === 'scanning' && !camError && (
+          <button
+            type="button"
+            onClick={readFromPhoto}
+            className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-brand-purple/40 bg-accent text-sm font-extrabold text-brand-purple cursor-pointer"
+          >
+            <Camera className="h-4 w-4" />
+            Não leu? Ler pela foto agora
+          </button>
+        )}
+
         {step === 'reading' && (
-          <div className="flex items-center justify-center gap-2 py-4 text-sm font-bold">
-            <Loader2 className="h-5 w-5 animate-spin" />
-            Lendo a etiqueta… (na primeira vez demora um pouco)
+          <div className="flex flex-col items-center gap-3 py-2">
+            <div className="flex items-center gap-2 text-sm font-bold">
+              <Loader2 className="h-5 w-5 animate-spin" />
+              Lendo a etiqueta… (na primeira vez demora um pouco)
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                readRunRef.current++ // ignora a leitura que ainda está em andamento
+                setTag(null)
+                setMatches([])
+                setStep('alts')
+              }}
+              className="h-10 rounded-xl border border-border px-4 text-sm font-bold cursor-pointer"
+            >
+              Pular e escolher a peça
+            </button>
           </div>
         )}
 
@@ -537,6 +638,47 @@ export function TagScanner({
                 {pick.product.quantity} em estoque · {formatBRL(Number(pick.product.price))}
               </span>
             </div>
+
+            {/* Tamanhos do mesmo modelo: troca com um toque (e obriga escolher se não leu o tamanho) */}
+            {siblings.length > 1 && (
+              <div className="flex flex-col gap-1.5">
+                <span className={`text-xs font-bold ${!sizeChosen ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}`}>
+                  {!sizeChosen
+                    ? 'Não consegui ler o tamanho: toque no tamanho da etiqueta'
+                    : tag?.size && !siblings.some((s) => s.size.toUpperCase() === tag.size)
+                      ? `Tamanho ${tag.size} da etiqueta não está cadastrado neste modelo`
+                      : 'Tamanhos deste modelo'}
+                </span>
+                <div className="grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-1.5">
+                  {siblings.map((s) => {
+                    const on = sizeChosen && s.id === pick.product.id
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        onClick={() => {
+                          const cs = colorsOf(s)
+                          const keep = pick.color && cs.some((c) => normalizeName(c) === normalizeName(pick.color!)) ? pick.color : null
+                          const fromTag = tag?.color ? cs.find((c) => normalizeName(c) === normalizeName(tag.color!)) : undefined
+                          setPick({ product: s, color: fromTag || keep || cs[0] || tag?.color || null })
+                          setSizeChosen(true)
+                        }}
+                        aria-pressed={on}
+                        className={`flex flex-col items-start rounded-lg border-2 px-2.5 py-1.5 text-left cursor-pointer ${
+                          on ? 'border-brand-purple bg-accent' : 'border-border'
+                        }`}
+                      >
+                        <span className="text-sm font-extrabold">
+                          {s.size} <span className="text-[11px] font-semibold text-muted-foreground">{s.quantity} pç</span>
+                        </span>
+                        <span className="line-clamp-1 text-[10px] text-muted-foreground">{s.colors || 'sem cor'}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )}
+
             {colorChoices.length > 1 && (
               <div className="flex flex-wrap gap-1.5">
                 {colorChoices.map((c) => (
@@ -560,16 +702,18 @@ export function TagScanner({
                   {tag.size ? ` · ${pick.product.size === tag.size ? '✓' : '≠'} TAM ${tag.size}` : ''}
                   {tag.color ? ` · ${pick.color && normalizeName(pick.color) === normalizeName(tag.color) ? '✓' : '≠'} ${tag.color}` : ''}
                 </span>
-                <span className="block text-muted-foreground">Código {code} fica ligado a esta peça</span>
+                <span className="block text-muted-foreground">
+                  {code ? `Código ${code} fica ligado a esta peça` : 'Número do código não lido: a peça entra, mas o código não fica guardado'}
+                </span>
               </div>
             )}
             <button
               type="button"
               onClick={confirmPick}
-              disabled={saving}
+              disabled={saving || (siblings.length > 1 && !sizeChosen)}
               className="h-12 rounded-xl bg-brand-purple text-base font-extrabold text-brand-purple-foreground cursor-pointer disabled:opacity-50"
             >
-              {saving ? 'Guardando…' : txt.confirm}
+              {saving ? 'Guardando…' : siblings.length > 1 && !sizeChosen ? 'Escolha o tamanho acima' : txt.confirm}
             </button>
             <button type="button" onClick={() => setStep('alts')} className="h-11 rounded-xl border border-border font-bold cursor-pointer">
               Não é essa
@@ -598,6 +742,7 @@ export function TagScanner({
                 type="button"
                 onClick={() => {
                   setPick({ product: p, color: colorsOf(p).find((c) => tag?.color && normalizeName(c) === normalizeName(tag.color)) || colorsOf(p)[0] || tag?.color || null })
+                  setSizeChosen(true)
                   setStep('confirm')
                 }}
                 className="flex min-h-12 items-center gap-3 rounded-xl border border-border px-3 py-2 text-left cursor-pointer hover:bg-muted/50"
