@@ -8,6 +8,8 @@ import {
   CheckCircle2,
   ChevronDown,
   Download,
+  Eye,
+  EyeOff,
   Loader2,
   Minus,
   Plus,
@@ -112,6 +114,9 @@ export function SaleScreen({
   const [lastSale, setLastSale] = useState<ReceiptData | null>(null)
   const [receiptBlob, setReceiptBlob] = useState<Blob | null>(null)
   const [sharing, setSharing] = useState(false)
+  // Valores começam escondidos (a tela fica virada para as clientes); o olho mostra
+  const [showValues, setShowValues] = useState(false)
+  const money = (v: number) => (showValues ? formatBRL(v) : 'R$ ••••')
 
   const openCredits = useMemo(() => credits.filter((c) => c.status === 'ativo' && c.balance > 0), [credits])
 
@@ -445,24 +450,39 @@ export function SaleScreen({
     }
   }
 
+  const eyeButton = (
+    <button
+      type="button"
+      onClick={() => setShowValues((v) => !v)}
+      aria-pressed={showValues}
+      className={`flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold cursor-pointer ${
+        showValues ? 'border-border bg-card text-muted-foreground' : 'border-brand-purple/40 bg-accent text-brand-purple'
+      }`}
+    >
+      {showValues ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      {showValues ? 'Ocultar valores' : 'Mostrar valores'}
+    </button>
+  )
+
   // ---- Venda concluída --------------------------------------------------------
 
   if (lastSale) {
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-4 py-6 text-center">
+        <div className="self-end">{eyeButton}</div>
         <CheckCircle2 className="h-16 w-16 text-emerald-500" />
         <div>
           <p className="font-heading text-xl font-extrabold">Venda registrada</p>
-          <p className="font-heading text-4xl font-black tabular-nums text-brand-purple">{formatBRL(lastSale.total)}</p>
+          <p className="font-heading text-4xl font-black tabular-nums text-brand-purple">{money(lastSale.total)}</p>
           <p className="mt-1 text-sm text-muted-foreground">
             {lastSale.paymentMethod}
             {lastSale.installments > 1 ? ` em ${lastSale.installments}x` : ''}
             {lastSale.pending ? ' · fiado' : ''}
-            {lastSale.discount > 0 ? ` · desconto de ${formatBRL(lastSale.discount)}` : ''}
-            {lastSale.storeCredit ? ` · vale ${formatBRL(lastSale.storeCredit.amount)}` : ''}
+            {lastSale.discount > 0 ? ` · desconto de ${money(lastSale.discount)}` : ''}
+            {lastSale.storeCredit ? ` · vale ${money(lastSale.storeCredit.amount)}` : ''}
           </p>
           {lastSale.change != null && (
-            <p className="mt-2 text-lg font-extrabold text-emerald-600 dark:text-emerald-400">Troco: {formatBRL(lastSale.change)}</p>
+            <p className="mt-2 text-lg font-extrabold text-emerald-600 dark:text-emerald-400">Troco: {money(lastSale.change)}</p>
           )}
         </div>
         <div className="grid w-full gap-2 sm:grid-cols-2">
@@ -519,7 +539,7 @@ export function SaleScreen({
                 {l.label} · {l.size}
                 {!l.product && <span className="ml-1.5 rounded bg-primary/15 px-1 text-[10px] font-bold text-primary">avulsa</span>}
               </p>
-              <p className="text-xs text-muted-foreground">{formatBRL(l.unit)} cada</p>
+              <p className="text-xs text-muted-foreground">{money(l.unit)} cada</p>
             </div>
             <div className="flex items-center gap-1 rounded-xl border border-border p-0.5">
               <button
@@ -540,7 +560,7 @@ export function SaleScreen({
                 <Plus className="h-4 w-4" />
               </button>
             </div>
-            <span className="w-20 shrink-0 text-right text-sm font-extrabold tabular-nums">{formatBRL(l.total)}</span>
+            <span className="w-20 shrink-0 text-right text-sm font-extrabold tabular-nums">{money(l.total)}</span>
             <button
               type="button"
               onClick={() => setCart((prev) => prev.filter((x) => x.id !== l.id))}
@@ -586,14 +606,14 @@ export function SaleScreen({
     : fullyByCredit
       ? `Confirmar · pago com vale`
       : useSplit && fiadoRest
-        ? `Entrada ${formatBRL(splitSum / 100)} · fiado ${formatBRL((toPayCents - splitSum) / 100)}`
+        ? `Entrada ${money(splitSum / 100)} · fiado ${money((toPayCents - splitSum) / 100)}`
         : useSplit
-          ? `Confirmar ${formatBRL(toPay)} (${splitMethods.join(' + ') || '…'})`
+          ? `Confirmar ${money(toPay)} (${splitMethods.join(' + ') || '…'})`
           : isFiado
-        ? `Registrar fiado de ${formatBRL(toPay)}${installments > 1 ? ` em ${installments}x` : ''}`
+        ? `Registrar fiado de ${money(toPay)}${installments > 1 ? ` em ${installments}x` : ''}`
         : method === 'Cartão' && installments > 1
-          ? `Confirmar ${formatBRL(toPay)} em ${installments}x`
-          : `Confirmar ${formatBRL(toPay)} no ${method}`
+          ? `Confirmar ${money(toPay)} em ${installments}x`
+          : `Confirmar ${money(toPay)} no ${method}`
 
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_25rem] lg:items-start">
@@ -603,12 +623,13 @@ export function SaleScreen({
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
             <ShoppingBag className="h-5 w-5" />
           </div>
-          <div>
+          <div className="min-w-0 flex-1">
             <h1 className="font-heading text-xl font-extrabold">Nova venda</h1>
             <p className="text-xs text-muted-foreground">
               <span className="lg:hidden">Passo 1 de 2 · </span>toque no tamanho para pôr na cesta
             </p>
           </div>
+          {eyeButton}
         </div>
 
         <div className="relative">
@@ -674,7 +695,7 @@ export function SaleScreen({
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-heading text-sm font-extrabold">{m.name}</p>
                       <p className="text-xs font-bold text-brand-purple">
-                        {m.minPrice === m.maxPrice ? formatBRL(m.minPrice) : `${formatBRL(m.minPrice)} a ${formatBRL(m.maxPrice)}`}
+                        {m.minPrice === m.maxPrice ? money(m.minPrice) : `${money(m.minPrice)} a ${money(m.maxPrice)}`}
                       </p>
                     </div>
                     {inCart > 0 && (
@@ -824,14 +845,15 @@ export function SaleScreen({
 
         <div className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-4 shadow-sm">
           <div className="text-center">
+            <div className="mb-1 flex justify-center lg:hidden">{eyeButton}</div>
             <p className="text-xs font-semibold text-muted-foreground lg:hidden">Passo 2 de 2 · pagamento</p>
             <p className="text-xs text-muted-foreground">{credit && creditAmount > 0 ? 'Falta pagar' : 'Total'}</p>
-            <p className="font-heading text-4xl font-black tabular-nums text-brand-purple">{formatBRL(toPay)}</p>
+            <p className="font-heading text-4xl font-black tabular-nums text-brand-purple">{money(toPay)}</p>
             {(discount > 0 || creditAmount > 0) && (
               <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                {formatBRL(subtotal)}
-                {discount > 0 ? ` − ${formatBRL(discount)} de desconto` : ''}
-                {creditAmount > 0 ? ` − ${formatBRL(creditAmount)} de vale` : ''}
+                {money(subtotal)}
+                {discount > 0 ? ` − ${money(discount)} de desconto` : ''}
+                {creditAmount > 0 ? ` − ${money(creditAmount)} de vale` : ''}
               </p>
             )}
           </div>
@@ -887,7 +909,7 @@ export function SaleScreen({
                       <div className="flex h-10 items-center justify-between rounded-lg border border-dashed border-border bg-background px-3 text-sm">
                         <span className="text-muted-foreground">O resto</span>
                         <strong className={`tabular-nums ${computed.cents <= 0 ? 'text-destructive' : ''}`}>
-                          {computed.cents < 0 ? `passou ${formatBRL(-computed.cents / 100)}` : formatBRL(computed.cents / 100)}
+                          {computed.cents < 0 ? `passou ${money(-computed.cents / 100)}` : money(computed.cents / 100)}
                         </strong>
                       </div>
                     ) : (
@@ -927,10 +949,10 @@ export function SaleScreen({
               <p className={`text-xs font-bold ${splitValid ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'}`}>
                 {fiadoRest
                   ? splitValid
-                    ? `Entrada ${formatBRL(splitSum / 100)} · fica devendo ${formatBRL((toPayCents - splitSum) / 100)}`
+                    ? `Entrada ${money(splitSum / 100)} · fica devendo ${money((toPayCents - splitSum) / 100)}`
                     : 'A entrada passou do total.'
                   : splitValid
-                    ? `Soma certinho: ${formatBRL(toPay)}`
+                    ? `Soma certinho: ${money(toPay)}`
                     : 'As partes precisam somar o total.'}
               </p>
             </div>
@@ -998,7 +1020,7 @@ export function SaleScreen({
                   const cardDue = useSplit
                     ? splitParts.filter((p) => p.method === 'Cartão').reduce((s, p) => s + Math.max(0, p.cents), 0) / 100
                     : toPay
-                  return installments > 1 ? `${installments}x de ${formatBRL(cardDue / installments)} no cartão` : 'À vista no cartão'
+                  return installments > 1 ? `${installments}x de ${money(cardDue / installments)} no cartão` : 'À vista no cartão'
                 })()}
               </span>
             </div>
@@ -1007,7 +1029,7 @@ export function SaleScreen({
           {showCash && !fullyByCredit && (
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-bold text-muted-foreground">
-                {useSplit ? `Ela entregou (parte em dinheiro: ${formatBRL(cashDue)})` : 'Ela entregou'}
+                {useSplit ? `Ela entregou (parte em dinheiro: ${money(cashDue)})` : 'Ela entregou'}
               </span>
               <div className="flex flex-wrap gap-1.5">
                 <button
@@ -1045,7 +1067,7 @@ export function SaleScreen({
                   }`}
                 >
                   <span className="text-sm font-extrabold">{change >= 0 ? 'Troco' : 'Faltam'}</span>
-                  <span className="font-heading text-xl font-extrabold tabular-nums">{formatBRL(Math.abs(change))}</span>
+                  <span className="font-heading text-xl font-extrabold tabular-nums">{money(Math.abs(change))}</span>
                 </div>
               )}
             </div>
@@ -1099,8 +1121,8 @@ export function SaleScreen({
                 </div>
                 <span className="text-sm font-extrabold text-amber-800 dark:text-amber-300">
                   {installments > 1
-                    ? `${installments}x de ${formatBRL(fiadoOwed / installments)} por mês no ${payLater}`
-                    : `Paga ${formatBRL(fiadoOwed)} de uma vez no ${payLater}`}
+                    ? `${installments}x de ${money(fiadoOwed / installments)} por mês no ${payLater}`
+                    : `Paga ${money(fiadoOwed)} de uma vez no ${payLater}`}
                 </span>
               </div>
             </div>
@@ -1117,7 +1139,7 @@ export function SaleScreen({
               >
                 Desconto
                 <span className="flex items-center gap-1 font-semibold text-muted-foreground">
-                  {discount > 0 ? `− ${formatBRL(discount)}` : 'adicionar'}
+                  {discount > 0 ? `− ${money(discount)}` : 'adicionar'}
                   <ChevronDown className={`h-4 w-4 transition-transform ${showDiscount ? 'rotate-180' : ''}`} />
                 </span>
               </button>
@@ -1160,7 +1182,7 @@ export function SaleScreen({
                   Vale-troca
                 </span>
                 <span className="flex items-center gap-1 font-semibold text-muted-foreground">
-                  {credit ? `${credit.code} · − ${formatBRL(creditAmount)}` : openCredits.length > 0 ? `${openCredits.length} em aberto` : 'nenhum'}
+                  {credit ? `${credit.code} · − ${money(creditAmount)}` : openCredits.length > 0 ? `${openCredits.length} em aberto` : 'nenhum'}
                   <ChevronDown className={`h-4 w-4 transition-transform ${showCredit ? 'rotate-180' : ''}`} />
                 </span>
               </button>
@@ -1190,7 +1212,7 @@ export function SaleScreen({
                               {c.expiresAt ? fmtDate.format(new Date(c.expiresAt)) : '—'}
                             </span>
                           </span>
-                          <span className="text-sm font-extrabold tabular-nums text-brand-purple">{formatBRL(c.balance)}</span>
+                          <span className="text-sm font-extrabold tabular-nums text-brand-purple">{money(c.balance)}</span>
                         </button>
                       )
                     })
@@ -1253,7 +1275,7 @@ export function SaleScreen({
               <span className="block text-xs text-muted-foreground">
                 {pieces} {pieces === 1 ? 'peça' : 'peças'}
               </span>
-              <span className="block font-heading text-2xl font-extrabold tabular-nums">{formatBRL(subtotal)}</span>
+              <span className="block font-heading text-2xl font-extrabold tabular-nums">{money(subtotal)}</span>
             </span>
             <button
               type="button"

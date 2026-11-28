@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Search, Plus, Minus, Pencil, Trash2, FileText, Share2, Package, ChevronDown } from 'lucide-react'
+import { Search, Plus, Minus, Pencil, Trash2, FileText, Share2, Package, ChevronDown, Eye, EyeOff } from 'lucide-react'
 import { CATEGORIES, formatBRL, type Movement, type Product } from '@/lib/constants'
 import { groupByModel, type ProductModel } from '@/lib/product-models'
 import { createProduct, adjustStock, deleteProduct, updateProduct } from '@/app/actions/products'
@@ -41,6 +41,9 @@ export function ProductsPanel({
   const [addOpen, setAddOpen] = useState(false)
   const [addInitial, setAddInitial] = useState<React.ComponentProps<typeof AddProductDialog>['initial']>(null)
   const [editing, setEditing] = useState<Product | null>(null)
+  // Preços e valores começam escondidos (a tela fica virada para as clientes); o olho mostra
+  const [showValues, setShowValues] = useState(false)
+  const money = (v: number) => (showValues ? formatBRL(v) : 'R$ ••••')
 
   useEffect(() => {
     if (focusSearch) searchRef.current?.focus()
@@ -145,7 +148,7 @@ export function ProductsPanel({
   }
 
   const priceText = (m: ProductModel) =>
-    m.minPrice === m.maxPrice ? formatBRL(m.minPrice) : `${formatBRL(m.minPrice)} a ${formatBRL(m.maxPrice)}`
+    m.minPrice === m.maxPrice ? money(m.minPrice) : `${money(m.minPrice)} a ${money(m.maxPrice)}`
 
   const alertChips: { key: Alert; label: string }[] = [
     { key: 'todos', label: 'Todos' },
@@ -168,6 +171,17 @@ export function ProductsPanel({
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setShowValues((v) => !v)}
+            aria-pressed={showValues}
+            className={`flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold cursor-pointer ${
+              showValues ? 'border-border bg-card text-muted-foreground' : 'border-brand-purple/40 bg-accent text-brand-purple'
+            }`}
+          >
+            {showValues ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            {showValues ? 'Ocultar valores' : 'Mostrar valores'}
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -210,8 +224,8 @@ export function ProductsPanel({
         </div>
         <div className="rounded-xl bg-muted p-3">
           <span className="block text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Valor de venda</span>
-          <span className="whitespace-nowrap font-heading text-lg font-extrabold tabular-nums">{formatBRL(kpis.value)}</span>
-          <span className="block text-[11px] font-semibold text-muted-foreground">custo {formatBRL(kpis.cost)}</span>
+          <span className="whitespace-nowrap font-heading text-lg font-extrabold tabular-nums">{money(kpis.value)}</span>
+          <span className="block text-[11px] font-semibold text-muted-foreground">custo {money(kpis.cost)}</span>
         </div>
         <button
           type="button"
@@ -299,7 +313,7 @@ export function ProductsPanel({
                       {m.category}
                       {m.refs.length > 0 && ` · ${m.refs.length === 1 ? m.refs[0] : `${m.refs.length} refs`}`}
                       {` · ${priceText(m)}`}
-                      {margin !== null && ` · margem ${margin}%`}
+                      {margin !== null && showValues && ` · margem ${margin}%`}
                     </p>
                   </div>
                   <div className="shrink-0 text-right">
@@ -389,7 +403,7 @@ export function ProductsPanel({
                       <li key={p.id} className="flex items-center gap-2 border-b border-border px-3 py-2 text-xs last:border-0">
                         <span className="w-8 font-extrabold">{p.size}</span>
                         <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                          {formatBRL(Number(p.price))}
+                          {money(Number(p.price))}
                           {p.sku ? ` · ${p.sku}` : ''}
                           {p.colors ? ` · ${p.colors}` : ''}
                         </span>
