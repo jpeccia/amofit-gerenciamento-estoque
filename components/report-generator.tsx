@@ -634,18 +634,34 @@ export function generateCashClosurePDF(closure: CashClosure): void {
 
   let yPos = 44
 
-  const summaryData = [
-    ['Total de Vendas do Dia', formatBRL(Number(closure.totalSales))],
-    ['Total de Compras / Custos', formatBRL(Number(closure.totalPurchases))],
-    ['Saldo Líquido / Lucro do Dia', formatBRL(Number(closure.netBalance))],
-    ['Recebido via Pix', formatBRL(Number(closure.totalPix))],
-    ['Recebido via Cartão', formatBRL(Number(closure.totalCard))],
-    ['Recebido em Dinheiro', formatBRL(Number(closure.totalCash))],
-    ['Total Pendente (Fiados do Dia)', formatBRL(Number(closure.totalPending))],
-    ['Quantidade de Vendas', `${closure.salesCount} vendas`],
-    ['Total de Peças Vendidas', `${closure.itemsSold} peças`],
-    ['Observações', closure.notes || 'Nenhuma observação registrada'],
-  ]
+  // Fechamentos do caixa novo têm contagem da gaveta; os antigos mantêm o resumo de antes
+  const isNewCash = closure.countedCash != null
+  const summaryData = isNewCash
+    ? [
+        ['Vendas do Dia', formatBRL(Number(closure.totalSales))],
+        ['Lucro Bruto (vendas menos custo das peças)', formatBRL(Number(closure.grossProfit ?? 0))],
+        ['Lucro Líquido (bruto menos reposição)', formatBRL(Number(closure.netBalance))],
+        ['Recebido via Pix', formatBRL(Number(closure.totalPix))],
+        ['Recebido via Cartão', formatBRL(Number(closure.totalCard))],
+        ['Recebido em Dinheiro', formatBRL(Number(closure.totalCash))],
+        ['  (inclui fiados antigos recebidos hoje)', formatBRL(Number(closure.fiadoReceived ?? 0))],
+        ['Fiado a Receber (vendas do dia)', formatBRL(Number(closure.totalPending))],
+        ['Quantidade de Vendas', `${closure.salesCount} vendas`],
+        ['Total de Peças Vendidas', `${closure.itemsSold} peças`],
+        ['Observações', closure.notes || 'Nenhuma observação registrada'],
+      ]
+    : [
+        ['Total de Vendas do Dia', formatBRL(Number(closure.totalSales))],
+        ['Total de Compras / Custos', formatBRL(Number(closure.totalPurchases))],
+        ['Saldo Líquido / Lucro do Dia', formatBRL(Number(closure.netBalance))],
+        ['Recebido via Pix', formatBRL(Number(closure.totalPix))],
+        ['Recebido via Cartão', formatBRL(Number(closure.totalCard))],
+        ['Recebido em Dinheiro', formatBRL(Number(closure.totalCash))],
+        ['Total Pendente (Fiados do Dia)', formatBRL(Number(closure.totalPending))],
+        ['Quantidade de Vendas', `${closure.salesCount} vendas`],
+        ['Total de Peças Vendidas', `${closure.itemsSold} peças`],
+        ['Observações', closure.notes || 'Nenhuma observação registrada'],
+      ]
 
   autoTable(doc, {
     startY: yPos,
@@ -661,6 +677,59 @@ export function generateCashClosurePDF(closure: CashClosure): void {
       1: { halign: 'right', fontStyle: 'bold' },
     },
   })
+
+  if (isNewCash) {
+    const diff = Number(closure.cashDifference ?? 0)
+    const diffText =
+      Math.abs(diff) < 0.005 ? 'Conferiu' : `${diff < 0 ? 'Falta' : 'Sobra'} ${formatBRL(Math.abs(diff))}`
+    autoTable(doc, {
+      startY: (doc as any).lastAutoTable.finalY + 8,
+      head: [['Conferência da Gaveta', 'Valor']],
+      body: [
+        ['Fundo de troco (abertura)', formatBRL(Number(closure.openingAmount ?? 0))],
+        ['+ Recebido em dinheiro', formatBRL(Number(closure.totalCash))],
+        ['+ Dinheiro colocado na gaveta', formatBRL(Number(closure.cashIn ?? 0))],
+        ['- Dinheiro retirado da gaveta', `- ${formatBRL(Number(closure.cashOut ?? 0))}`],
+        ['Deveria ter na gaveta', formatBRL(Number(closure.expectedCash ?? 0))],
+        ['Contado na gaveta', formatBRL(Number(closure.countedCash ?? 0))],
+        ['Diferença', diffText],
+      ],
+      theme: 'grid',
+      margin: { left: 14, right: 14 },
+      headStyles: { fillColor: GREEN, textColor: WHITE, fontStyle: 'bold', fontSize: 9 },
+      bodyStyles: { fontSize: 8.5, textColor: DARK },
+      columnStyles: { 0: { fontStyle: 'bold', cellWidth: 90 }, 1: { halign: 'right', fontStyle: 'bold' } },
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.row.index === 6 && Math.abs(diff) >= 0.005) {
+          data.cell.styles.textColor = [190, 40, 40]
+        }
+      },
+    })
+
+    let detail: Record<string, number> = {}
+    try {
+      detail = closure.countDetail ? JSON.parse(closure.countDetail) : {}
+    } catch {
+      detail = {}
+    }
+    const billRows = Object.entries(detail)
+      .filter(([k]) => k !== 'moedas')
+      .sort((a, b) => Number(b[0]) - Number(a[0]))
+      .map(([value, qty]) => [`Notas de R$ ${value}`, `${qty} x`, formatBRL(Number(value) * Number(qty))])
+    if (detail.moedas) billRows.push(['Moedas', '—', formatBRL(Number(detail.moedas))])
+    if (billRows.length > 0) {
+      autoTable(doc, {
+        startY: (doc as any).lastAutoTable.finalY + 6,
+        head: [['Contagem', 'Qtd', 'Valor']],
+        body: billRows,
+        theme: 'striped',
+        margin: { left: 14, right: 14 },
+        headStyles: { fillColor: PURPLE, textColor: WHITE, fontStyle: 'bold', fontSize: 8 },
+        bodyStyles: { fontSize: 8, textColor: DARK },
+        columnStyles: { 1: { halign: 'center' }, 2: { halign: 'right' } },
+      })
+    }
+  }
 
   let salesList: Movement[] = []
   try {

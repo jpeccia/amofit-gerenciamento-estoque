@@ -1,25 +1,22 @@
 'use client'
 
-import { useState, useMemo, useTransition } from 'react'
-import {
-  TrendingUp,
-  ShoppingCart,
-  DollarSign,
-  RefreshCw,
-  Calendar,
-  Clock,
-  Receipt,
-  FileText,
-  Search,
-  ChevronDown,
-  ChevronUp,
-  Download,
-  AlertTriangle,
-  Package,
-  Layers,
-  Sparkles,
-} from 'lucide-react'
+import { useEffect, useMemo, useState } from 'react'
+import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
+import {
+  Receipt,
+  Lock,
+  Unlock,
+  ArrowUpFromLine,
+  ArrowDownToLine,
+  Check,
+  FileText,
+  Loader2,
+  ShoppingBag,
+  Wallet,
+  AlertTriangle,
+  RefreshCw,
+} from 'lucide-react'
 import {
   Dialog,
   DialogContent,
@@ -29,556 +26,767 @@ import {
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Badge } from '@/components/ui/badge'
-import {
-  formatBRL,
-  formatDateTime,
-  formatShortDateTime,
-  type CashClosure,
-  type Movement,
-  type Summary,
-} from '@/lib/constants'
+import { Label } from '@/components/ui/label'
+import { formatBRL, type CashClosure, type Movement, type Summary } from '@/lib/constants'
+import { getStorePixConfig } from '@/lib/pix-config'
+import { BILLS, cashDifference, countTotal, parseMoneyBR, round2 } from '@/lib/cash-math'
 import { generateCashClosurePDF } from '@/components/report-generator'
+import {
+  openCashSession,
+  addCashMovement,
+  closeCashSession,
+  type CashState,
+  type CashMovementType,
+} from '@/app/actions/cash'
 
-interface CashRegisterDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  summary: Summary
-  todayMovements: Movement[]
-  cashClosures: CashClosure[]
-  onCloseCashRegister: (notes?: string) => Promise<void>
+const OUT_REASONS = ['Levar ao banco', 'Pagar fornecedor', 'Pagar conta da loja', 'Outro']
+const IN_REASONS = ['Mais troco (moedas)', 'Dinheiro do banco', 'Outro']
+
+function hhmm(d: Date | string): string {
+  return new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' }).format(new Date(d))
+}
+function ddmm(d: Date | string): string {
+  return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' }).format(new Date(d))
 }
 
-interface GroupedDailySale {
-  id: number
-  key: string
-  customerName: string
-  productSummary: string
-  quantity: number
-  total: number
-  paymentMethod: string
-  paymentStatus: string
-  createdAt: Date
-  itemsCount: number
-}
+type Mode = 'dia' | 'fechar'
 
 /**
- * Pure helper that aggregates individual sale rows by saleGroupId or single sale ID.
- *
- * @param movements Raw collection of sale movements.
- * @returns Grouped sales list.
- */
-function groupDailySales(movements: Movement[]): GroupedDailySale[] {
-  const now = new Date()
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
-  const openSales = movements.filter(
-    (m) =>
-      m.type === 'sale' &&
-      !m.cashClosedAt &&
-      new Date(m.createdAt).getTime() >= todayStart
-  )
-  const map = new Map<string, Movement[]>()
-
-  for (const sale of openSales) {
-    const key = sale.saleGroupId || `single-${sale.id}`
-    const existing = map.get(key) ?? []
-    existing.push(sale)
-    map.set(key, existing)
-  }
-
-  const result: GroupedDailySale[] = []
-  for (const [key, items] of map.entries()) {
-    const primary = items[0]
-    const totalVal = items.reduce((sum, item) => sum + Number(item.total), 0)
-    const qtyVal = items.reduce((sum, item) => sum + item.quantity, 0)
-    const isPending = items.some((item) => item.paymentStatus === 'pending')
-    const summaryText = items
-      .map((item) => `${item.quantity}x ${item.productName}${item.size ? ` (${item.size})` : ''}`)
-      .join(' + ')
-
-    result.push({
-      id: primary.id,
-      key,
-      customerName: primary.customerName || 'Cliente Balcão',
-      productSummary: summaryText,
-      quantity: qtyVal,
-      total: totalVal,
-      paymentMethod: primary.paymentMethod,
-      paymentStatus: isPending ? 'pending' : 'paid',
-      createdAt: new Date(primary.createdAt),
-      itemsCount: items.length,
-    })
-  }
-
-  return result.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-}
-
-/**
- * Parses snapshot JSON from an archived cash register closure.
- *
- * @param snapshot Raw JSON string.
- * @returns Parsed movement items array.
- */
-function parseSnapshot(snapshot: string): Movement[] {
-  try {
-    return JSON.parse(snapshot) as Movement[]
-  } catch {
-    return []
-  }
-}
-
-/**
- * Renders an archived cash closure card with detailed breakdown and expandable sales history.
- *
- * @param props Contains closure data and expansion toggle states.
- * @returns The rendered React element.
- */
-function ArchivedClosureCard({ closure }: { closure: CashClosure }) {
-  const [isExpanded, setIsExpanded] = useState(false)
-  const salesItems = useMemo(() => parseSnapshot(closure.salesSnapshot), [closure.salesSnapshot])
-
-  return (
-    <div className="rounded-2xl border border-border bg-card p-4 transition-all shadow-xs hover:border-primary/40">
-      <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-border">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10 text-primary">
-              <Calendar className="h-4 w-4" />
-            </span>
-            <span className="font-heading font-bold text-foreground text-sm">
-              {formatDateTime(closure.closedAt)}
-            </span>
-            <Badge variant="outline" className="text-[10px] bg-primary/10 text-primary border-primary/20">
-              ID #{closure.id}
-            </Badge>
-          </div>
-          <p className="text-[11px] text-muted-foreground mt-1">
-            Abertura: {formatShortDateTime(closure.openingDate)} • Fechamento: {formatShortDateTime(closure.closingDate)}
-          </p>
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => generateCashClosurePDF(closure)}
-            className="h-8 gap-1.5 rounded-xl border-primary/25 text-xs text-primary hover:bg-primary/10 font-bold"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Comprovante PDF</span>
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            onClick={() => setIsExpanded(!isExpanded)}
-            className="h-8 gap-1 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <span>{isExpanded ? 'Ocultar' : 'Vendas'}</span>
-            {isExpanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-          </Button>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3 text-xs">
-        <div className="rounded-xl bg-primary/5 p-2.5">
-          <span className="text-[10px] font-bold uppercase text-primary tracking-wider block">Total Vendas</span>
-          <span className="font-heading font-extrabold text-sm text-foreground">
-            {formatBRL(Number(closure.totalSales))}
-          </span>
-          <span className="text-[10px] text-muted-foreground block">{closure.salesCount} vendas • {closure.itemsSold} peças</span>
-        </div>
-
-        <div className="rounded-xl bg-amber-500/5 p-2.5">
-          <span className="text-[10px] font-bold uppercase text-amber-600 dark:text-amber-400 tracking-wider block">Compras/Custos</span>
-          <span className="font-heading font-extrabold text-sm text-amber-700 dark:text-amber-400">
-            {formatBRL(Number(closure.totalPurchases))}
-          </span>
-          <span className="text-[10px] text-muted-foreground block">CMV e reposições</span>
-        </div>
-
-        <div className="rounded-xl bg-emerald-500/5 p-2.5">
-          <span className="text-[10px] font-bold uppercase text-emerald-600 dark:text-emerald-400 tracking-wider block">Saldo Líquido</span>
-          <span className="font-heading font-extrabold text-sm text-emerald-600 dark:text-emerald-400">
-            {formatBRL(Number(closure.netBalance))}
-          </span>
-          <span className="text-[10px] text-muted-foreground block">Lucro do dia</span>
-        </div>
-
-        <div className="rounded-xl bg-muted/50 p-2.5">
-          <span className="text-[10px] font-bold uppercase text-muted-foreground tracking-wider block">Meios de Pagto</span>
-          <div className="text-[10px] text-muted-foreground space-y-0.5 mt-0.5 font-medium">
-            <div>Pix: {formatBRL(Number(closure.totalPix))}</div>
-            <div>Cartão: {formatBRL(Number(closure.totalCard))}</div>
-            <div>Dinheiro: {formatBRL(Number(closure.totalCash))}</div>
-          </div>
-        </div>
-      </div>
-
-      {closure.notes && (
-        <div className="mt-2 text-xs text-muted-foreground bg-muted/40 rounded-xl px-3 py-1.5 border border-border/50">
-          <span className="font-semibold text-foreground">Obs:</span> {closure.notes}
-        </div>
-      )}
-
-      {isExpanded && (
-        <div className="mt-4 pt-3 border-t border-border">
-          <h4 className="font-heading text-xs font-bold text-brand-purple mb-2 flex items-center justify-between">
-            <span>Histórico de Vendas Deste Caixa ({salesItems.length})</span>
-            <span className="text-[11px] text-muted-foreground font-normal">Snapshot auditado</span>
-          </h4>
-
-          {salesItems.length === 0 ? (
-            <p className="text-xs text-muted-foreground py-2">Nenhuma venda registrada no snapshot deste fechamento.</p>
-          ) : (
-            <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
-              {salesItems.map((item, idx) => (
-                <div
-                  key={`${item.id}-${idx}`}
-                  className="flex items-center justify-between gap-2 text-xs p-2 rounded-xl bg-muted/30 border border-border/40"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-bold text-foreground truncate">{item.customerName || 'Cliente Balcão'}</span>
-                      <span className="text-[10px] text-muted-foreground">({formatShortDateTime(item.createdAt)})</span>
-                    </div>
-                    <p className="text-[11px] text-muted-foreground truncate">
-                      {item.quantity}x {item.productName} ({item.size}) {item.color ? `• ${item.color}` : ''}
-                    </p>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <span className="font-heading font-bold text-foreground block">{formatBRL(Number(item.total))}</span>
-                    <Badge variant="outline" className="text-[9px] py-0 px-1.5">
-                      {item.paymentMethod}
-                    </Badge>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
-/**
- * Main cash register management dialog.
- * Enables tracking open daily totals, reviewing today's sales, safely zeroing/closing
- * the register, and reviewing all past registered closures in an archive tab.
- *
- * @param props Dialog state, metrics summary, movements, closures, and actions.
- * @returns The rendered React element.
+ * Caixa (conceito "Fechamento guiado"): abrir com fundo de troco, retirar/colocar dinheiro
+ * durante o dia e fechar em 3 passos (conferir recebimentos, contar a gaveta, confirmar).
  */
 export function CashRegisterDialog({
   open,
   onOpenChange,
   summary,
+  cashState,
   todayMovements,
   cashClosures,
-  onCloseCashRegister,
-}: CashRegisterDialogProps) {
-  const [activeTab, setActiveTab] = useState<'current' | 'history'>('current')
-  const [searchTerm, setSearchTerm] = useState('')
-  const [closureNotes, setClosureNotes] = useState('')
-  const [isConfirming, setIsConfirming] = useState(false)
-  const [isPending, startTransition] = useTransition()
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  /** Vendas do dia (mesmos números da home). */
+  summary: Summary
+  cashState: CashState
+  /** Movimentações recentes (para a linha do tempo do dia). */
+  todayMovements: Movement[]
+  cashClosures: CashClosure[]
+}) {
+  const router = useRouter()
+  const [tab, setTab] = useState<'hoje' | 'historico'>('hoje')
+  const [mode, setMode] = useState<Mode>('dia')
+  const [busy, setBusy] = useState(false)
 
-  const openSales = useMemo(() => groupDailySales(todayMovements), [todayMovements])
+  // Abrir
+  const [fundo, setFundo] = useState('')
+  const [checklist, setChecklist] = useState({ maquininha: false, internet: false })
 
-  const filteredSales = useMemo(() => {
-    if (!searchTerm.trim()) return openSales
-    const term = searchTerm.toLowerCase()
-    return openSales.filter(
-      (s) => s.customerName.toLowerCase().includes(term) || s.productSummary.toLowerCase().includes(term)
-    )
-  }, [openSales, searchTerm])
+  // Retirar / colocar
+  const [move, setMove] = useState<CashMovementType | null>(null)
+  const [moveValue, setMoveValue] = useState('')
+  const [moveReason, setMoveReason] = useState('')
 
-  const handleExecuteClose = () => {
-    startTransition(async () => {
-      try {
-        await onCloseCashRegister(closureNotes)
-        toast.success('Caixa do dia fechado e registrado com sucesso!')
-        setIsConfirming(false)
-        setClosureNotes('')
-        setActiveTab('history')
-      } catch (err) {
-        toast.error('Erro ao fechar caixa. Verifique sua conexão.')
+  // Fechar
+  const [checks, setChecks] = useState({ pix: false, cartao: false, fiado: false })
+  const [bills, setBills] = useState<Record<string, number>>({})
+  const [coins, setCoins] = useState('')
+  const [typeTotal, setTypeTotal] = useState(false)
+  const [typedTotal, setTypedTotal] = useState('')
+  const [notes, setNotes] = useState('')
+  const [closed, setClosed] = useState<CashClosure | null>(null)
+
+  const session = cashState.session
+
+  // Ao abrir a janela: estado limpo e, se o caixa é de outro dia, já vai para o fechamento
+  useEffect(() => {
+    if (!open) return
+    setTab('hoje')
+    setMode(cashState.stale ? 'fechar' : 'dia')
+    setFundo(cashState.suggestedOpening != null ? cashState.suggestedOpening.toFixed(2).replace('.', ',') : '')
+    setMove(null)
+    setMoveValue('')
+    setMoveReason('')
+    setChecks({ pix: false, cartao: false, fiado: false })
+    setBills({})
+    setCoins('')
+    setTypeTotal(false)
+    setTypedTotal('')
+    setNotes('')
+    setClosed(null)
+  }, [open, cashState.stale, cashState.suggestedOpening])
+
+  const pixConfigured = useMemo(() => (open ? !!getStorePixConfig().key : false), [open])
+
+  const counted = typeTotal ? parseMoneyBR(typedTotal) : countTotal(bills, parseMoneyBR(coins))
+  const hasCount = typeTotal ? !Number.isNaN(counted) : Object.values(bills).some((q) => q > 0) || parseMoneyBR(coins) > 0
+  const diff = hasCount && !Number.isNaN(counted) ? cashDifference(counted, cashState.expectedCash) : null
+
+  const grossProfit = round2(summary.totalSales - summary.costOfSold)
+
+  // Linha do tempo do dia: abertura, vendas, dinheiro colocado/retirado e fiados recebidos
+  const timeline = useMemo(() => {
+    const events: { at: Date; kind: 'open' | 'sale' | 'in' | 'out' | 'fiado'; title: string; detail: string; amount: number }[] = []
+    if (session) {
+      events.push({ at: new Date(session.openedAt), kind: 'open', title: `Caixa aberto${session.openedByName ? ` por ${session.openedByName.split(' ')[0]}` : ''}`, detail: 'Fundo de troco', amount: session.openingAmount })
+    }
+    const dayStart = new Date(cashState.dayStart).getTime()
+    const groups = new Map<string, Movement[]>()
+    for (const m of todayMovements) {
+      if (m.type !== 'sale' || m.cashClosedAt || new Date(m.createdAt).getTime() < dayStart) continue
+      const key = m.saleGroupId || `single-${m.id}`
+      groups.set(key, [...(groups.get(key) || []), m])
+    }
+    for (const items of groups.values()) {
+      const first = items[0]
+      const total = items.reduce((s, i) => s + Number(i.total), 0)
+      const pending = items.some((i) => i.paymentStatus === 'pending')
+      events.push({
+        at: new Date(first.createdAt),
+        kind: pending ? 'fiado' : 'sale',
+        title: pending ? `Fiado · ${first.customerName || 'cliente'}` : `Venda · ${first.paymentMethod}`,
+        detail: items.map((i) => `${i.quantity}x ${i.productName}`).join(' + '),
+        amount: total,
+      })
+    }
+    for (const mv of cashState.movements) {
+      events.push({
+        at: new Date(mv.createdAt),
+        kind: mv.type === 'retirar' ? 'out' : 'in',
+        title: mv.type === 'retirar' ? 'Dinheiro retirado da gaveta' : 'Dinheiro colocado na gaveta',
+        detail: mv.reason || '—',
+        amount: mv.type === 'retirar' ? -mv.amount : mv.amount,
+      })
+    }
+    for (const p of cashState.fiadoPayments) {
+      events.push({ at: new Date(p.createdAt), kind: 'in', title: `Fiado recebido · ${p.method}`, detail: 'Pagamento de fiado', amount: p.amount })
+    }
+    return events.sort((a, b) => b.at.getTime() - a.at.getTime())
+  }, [session, cashState, todayMovements])
+
+  async function run(action: () => Promise<{ success: boolean; error?: string }>, ok: string) {
+    setBusy(true)
+    try {
+      const res = await action()
+      if (!res.success) {
+        const messages: Record<string, string> = {
+          ALREADY_OPEN: 'O caixa já está aberto.',
+          NO_SESSION: 'Abra o caixa primeiro.',
+          INVALID_AMOUNT: 'Confira o valor digitado.',
+          NOT_READY: 'O caixa ainda está sendo preparado. Tente de novo em alguns segundos.',
+          UNAUTHORIZED: 'Sessão expirada. Entre de novo.',
+        }
+        toast.error(messages[res.error || ''] || 'Não foi possível concluir. Tente de novo.')
+        return false
       }
-    })
+      toast.success(ok)
+      router.refresh()
+      return true
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleOpen() {
+    const value = fundo.trim() === '' ? 0 : parseMoneyBR(fundo)
+    if (Number.isNaN(value) || value < 0) return toast.error('Digite o fundo de troco (pode ser 0).')
+    await run(() => openCashSession(value), `Caixa aberto com ${formatBRL(value)} de troco`)
+  }
+
+  async function handleMove() {
+    if (!move) return
+    const value = parseMoneyBR(moveValue)
+    if (Number.isNaN(value) || value <= 0) return toast.error('Digite um valor maior que zero.')
+    if (!moveReason) return toast.error('Escolha para que é o dinheiro.')
+    const done = await run(
+      () => addCashMovement({ type: move, amount: value, reason: moveReason }),
+      move === 'retirar' ? `Retirado ${formatBRL(value)} da gaveta` : `Colocado ${formatBRL(value)} na gaveta`
+    )
+    if (done) {
+      setMove(null)
+      setMoveValue('')
+      setMoveReason('')
+    }
+  }
+
+  async function handleClose() {
+    if (!hasCount || Number.isNaN(counted)) return toast.error('Conte a gaveta (ou digite o total) antes de fechar.')
+    setBusy(true)
+    try {
+      const countDetail: Record<string, number> = {}
+      if (!typeTotal) {
+        for (const b of BILLS) if (bills[String(b)]) countDetail[String(b)] = bills[String(b)]
+        const c = parseMoneyBR(coins)
+        if (c > 0) countDetail.moedas = c
+      }
+      const res = await closeCashSession({ countedCash: counted, countDetail: typeTotal ? undefined : countDetail, checks, notes })
+      if (!res.success || !res.data) {
+        toast.error(res.success ? 'Não foi possível fechar o caixa.' : res.error === 'NO_SESSION' ? 'Não há caixa aberto.' : 'Não foi possível fechar o caixa. Tente de novo.')
+        return
+      }
+      setClosed(res.data)
+      toast.success('Caixa fechado!')
+      router.refresh()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // ---------- peças ----------
+  const statusPill = session ? (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-1 text-[11px] font-extrabold text-emerald-600 dark:text-emerald-400">
+      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+      Aberto {cashState.stale ? `desde ${ddmm(session.openedAt)} ` : ''}às {hhmm(session.openedAt)}
+    </span>
+  ) : (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-[11px] font-extrabold text-muted-foreground">
+      <span className="h-1.5 w-1.5 rounded-full bg-muted-foreground" />
+      Caixa fechado
+    </span>
+  )
+
+  const ledger = (
+    <div className="flex flex-col text-sm">
+      {[
+        ['Fundo de troco', cashState.session?.openingAmount ?? 0, ''],
+        ['+ Recebido em dinheiro (vendas e fiados)', cashState.received.dinheiro, ''],
+        ['+ Dinheiro colocado na gaveta', cashState.cashIn, 'text-emerald-600 dark:text-emerald-400'],
+        ['− Dinheiro retirado da gaveta', -cashState.cashOut, 'text-destructive'],
+      ].map(([label, value, cls]) => (
+        <div key={label as string} className="flex items-center justify-between gap-2 border-b border-dashed border-border py-1.5">
+          <span className="text-muted-foreground">{label}</span>
+          <b className={`tabular-nums ${cls}`}>{(value as number) < 0 ? `− ${formatBRL(-(value as number))}` : formatBRL(value as number)}</b>
+        </div>
+      ))}
+      <div className="flex items-center justify-between gap-2 pt-2">
+        <b>Deve ter na gaveta</b>
+        <b className="font-heading text-base tabular-nums">{formatBRL(cashState.expectedCash)}</b>
+      </div>
+    </div>
+  )
+
+  const diffBox =
+    diff === null ? (
+      <div className="flex items-center justify-between gap-2 rounded-xl bg-muted px-3 py-2.5 text-xs font-semibold text-muted-foreground">
+        <span>Conte a gaveta para ver se confere</span>
+        <span className="tabular-nums">esperado {formatBRL(cashState.expectedCash)}</span>
+      </div>
+    ) : Math.abs(diff) < 0.005 ? (
+      <div className="flex items-center justify-between gap-2 rounded-xl bg-emerald-500/10 px-3 py-2.5 text-sm font-extrabold text-emerald-600 dark:text-emerald-400">
+        <span>✓ Gaveta confere</span>
+        <span className="tabular-nums">{formatBRL(counted)}</span>
+      </div>
+    ) : (
+      <div className="flex items-center justify-between gap-2 rounded-xl bg-destructive/10 px-3 py-2.5 text-sm font-extrabold text-destructive">
+        <span>
+          {diff < 0 ? 'Falta' : 'Sobra'} {formatBRL(Math.abs(diff))}
+          <span className="block text-[11px] font-semibold">
+            Contado {formatBRL(counted)} · esperado {formatBRL(cashState.expectedCash)}
+          </span>
+        </span>
+        <span className="tabular-nums">{diff < 0 ? '−' : '+'}{formatBRL(Math.abs(diff))}</span>
+      </div>
+    )
+
+  function CheckRow({ k, title, sub }: { k: keyof typeof checks; title: string; sub: string }) {
+    const on = checks[k]
+    return (
+      <button
+        type="button"
+        onClick={() => setChecks((c) => ({ ...c, [k]: !c[k] }))}
+        aria-pressed={on}
+        className="flex w-full items-center gap-3 rounded-xl border border-border bg-card p-3 text-left cursor-pointer"
+      >
+        <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 ${on ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-border'}`}>
+          {on && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-bold">{title}</span>
+          <span className="block text-[11px] font-medium text-muted-foreground">{sub}</span>
+        </span>
+      </button>
+    )
+  }
+
+  // ---------- telas ----------
+  function renderNotReady() {
+    return (
+      <div className="flex flex-col items-center gap-3 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-6 text-center">
+        <AlertTriangle className="h-6 w-6 text-amber-600" />
+        <p className="text-sm font-semibold">O caixa está sendo preparado (primeiro acesso depois da atualização).</p>
+        <Button type="button" variant="outline" onClick={() => router.refresh()} className="gap-2">
+          <RefreshCw className="h-4 w-4" />
+          Tentar de novo
+        </Button>
+      </div>
+    )
+  }
+
+  function renderOpen() {
+    const value = fundo.trim() === '' ? 0 : parseMoneyBR(fundo)
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center justify-between gap-2">
+          {statusPill}
+          <span className="text-xs font-medium text-muted-foreground">
+            {new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' }).format(new Date())}
+          </span>
+        </div>
+        <div>
+          <h3 className="font-heading text-lg font-extrabold">Abrir o caixa de hoje</h3>
+          <p className="text-xs text-muted-foreground">Conte o dinheiro que está na gaveta antes da primeira venda.</p>
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="cash-fundo">Fundo de troco (R$)</Label>
+          <Input id="cash-fundo" inputMode="decimal" placeholder="0,00" value={fundo} onChange={(e) => setFundo(e.target.value)} className="h-11 text-base font-bold" />
+          <span className="text-[11px] text-muted-foreground">
+            {cashState.suggestedOpening != null
+              ? `No último fechamento ficaram ${formatBRL(cashState.suggestedOpening)} na gaveta.`
+              : 'Se não tiver troco na gaveta, deixe 0.'}
+          </span>
+        </div>
+
+        <div className="flex flex-col gap-2">
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">Antes de abrir</span>
+          <div className={`flex items-center gap-3 rounded-xl border p-3 text-sm ${pixConfigured ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-amber-500/30 bg-amber-500/10'}`}>
+            <span className={`flex h-5 w-5 items-center justify-center rounded-md ${pixConfigured ? 'bg-emerald-500 text-white' : 'border-2 border-amber-500'}`}>
+              {pixConfigured && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+            </span>
+            <span className="flex-1 font-bold">
+              {pixConfigured ? 'Chave Pix configurada neste aparelho' : 'Chave Pix não configurada neste aparelho'}
+              <span className="block text-[11px] font-medium text-muted-foreground">
+                {pixConfigured ? 'Aparece nos comprovantes de fiado' : 'Configure no botão "Chave Pix" para sair nos comprovantes'}
+              </span>
+            </span>
+          </div>
+          {([
+            ['maquininha', 'Maquininha ligada e com bateria'],
+            ['internet', 'Internet funcionando'],
+          ] as const).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setChecklist((c) => ({ ...c, [k]: !c[k] }))}
+              aria-pressed={checklist[k]}
+              className="flex items-center gap-3 rounded-xl border border-border bg-card p-3 text-left text-sm font-bold cursor-pointer"
+            >
+              <span className={`flex h-5 w-5 items-center justify-center rounded-md border-2 ${checklist[k] ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-border'}`}>
+                {checklist[k] && <Check className="h-3.5 w-3.5" strokeWidth={3} />}
+              </span>
+              {label}
+            </button>
+          ))}
+        </div>
+
+        {summary.countSales > 0 && (
+          <p className="rounded-xl bg-muted px-3 py-2 text-xs font-medium text-muted-foreground">
+            Já há {summary.countSales} {summary.countSales === 1 ? 'venda' : 'vendas'} hoje. Elas entram neste caixa.
+          </p>
+        )}
+
+        <Button type="button" onClick={handleOpen} disabled={busy} className="h-12 gap-2 bg-gradient-to-r from-brand-purple to-primary text-base font-bold text-white">
+          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Unlock className="h-4 w-4" />}
+          Abrir caixa{!Number.isNaN(value) ? ` com ${formatBRL(value)}` : ''}
+        </Button>
+      </div>
+    )
+  }
+
+  function renderMoveButtons() {
+    const out = move === 'retirar'
+    return (
+      <div className="flex flex-col gap-2">
+        <div className="grid grid-cols-2 gap-2">
+          {([
+            ['retirar', 'Retirar dinheiro', 'Ex.: levar ao banco, pagar algo', ArrowUpFromLine, 'border-destructive/30 text-destructive', 'bg-destructive/10'],
+            ['colocar', 'Colocar dinheiro', 'Ex.: trazer mais troco, moedas', ArrowDownToLine, 'border-emerald-500/30 text-emerald-600 dark:text-emerald-400', 'bg-emerald-500/10'],
+          ] as const).map(([k, title, sub, Icon, tone, bg]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => {
+                setMove(move === k ? null : k)
+                setMoveValue('')
+                setMoveReason('')
+              }}
+              aria-pressed={move === k}
+              className={`flex items-center gap-2.5 rounded-xl border bg-card p-3 text-left cursor-pointer ${tone} ${move === k ? bg : ''}`}
+            >
+              <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${bg}`}>
+                <Icon className="h-4 w-4" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-sm font-extrabold">{title}</span>
+                <span className="block text-[10.5px] font-semibold leading-tight text-muted-foreground">{sub}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+        <p className="text-[11px] text-muted-foreground">
+          Só para dinheiro que entra ou sai da gaveta <b>sem ser venda</b>. Assim a conta do fechamento bate.
+        </p>
+        {move && (
+          <div className={`flex flex-col gap-3 rounded-2xl border p-3 ${out ? 'border-destructive/40' : 'border-emerald-500/40'}`}>
+            <span className={`text-[11px] font-extrabold uppercase tracking-wider ${out ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>
+              {out ? 'Retirar dinheiro da gaveta' : 'Colocar dinheiro na gaveta'}
+            </span>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="cash-move-value">Quanto?</Label>
+              <Input id="cash-move-value" inputMode="decimal" placeholder="0,00" value={moveValue} onChange={(e) => setMoveValue(e.target.value)} className="h-11 text-base font-bold" />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label>Para quê?</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {(out ? OUT_REASONS : IN_REASONS).map((r) => (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setMoveReason(r)}
+                    aria-pressed={moveReason === r}
+                    className={`rounded-full border px-3 py-1.5 text-xs font-bold cursor-pointer ${
+                      moveReason === r ? 'border-brand-purple bg-brand-purple text-brand-purple-foreground' : 'border-border text-muted-foreground'
+                    }`}
+                  >
+                    {r}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <Button type="button" variant="outline" onClick={() => setMove(null)}>
+                Cancelar
+              </Button>
+              <Button type="button" onClick={handleMove} disabled={busy} className="bg-gradient-to-r from-brand-purple to-primary font-bold text-white">
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : out ? 'Retirar' : 'Colocar'}
+              </Button>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              {out ? 'O valor sai da conta "deve ter na gaveta".' : 'O valor entra na conta "deve ter na gaveta".'} Fica registrado com horário e quem fez.
+            </p>
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  function renderDay() {
+    return (
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center justify-between gap-2">
+          {statusPill}
+          <span className="text-xs font-medium text-muted-foreground">Fundo {formatBRL(session?.openingAmount ?? 0)}</span>
+        </div>
+        <div className="grid grid-cols-3 gap-2">
+          <div className="flex min-w-0 flex-col gap-0.5 rounded-xl bg-muted p-3">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Vendas</span>
+            <span className="whitespace-nowrap font-heading text-base font-extrabold tabular-nums sm:text-lg">{formatBRL(summary.totalSales)}</span>
+            <span className="text-[11px] font-semibold text-muted-foreground">{summary.countSales} vendas</span>
+          </div>
+          <div className="flex min-w-0 flex-col gap-0.5 rounded-xl bg-muted p-3">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Lucro bruto</span>
+            <span className="whitespace-nowrap font-heading text-base font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400 sm:text-lg">{formatBRL(grossProfit)}</span>
+            <span className="text-[11px] font-semibold text-muted-foreground">líquido {formatBRL(summary.netProfit)}</span>
+          </div>
+          <div className="flex min-w-0 flex-col gap-0.5 rounded-xl bg-emerald-500/10 p-3">
+            <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">Na gaveta</span>
+            <span className="whitespace-nowrap font-heading text-base font-extrabold tabular-nums sm:text-lg">{formatBRL(cashState.expectedCash)}</span>
+            <span className="text-[11px] font-semibold text-muted-foreground">esperado</span>
+          </div>
+        </div>
+
+        {renderMoveButtons()}
+
+        <Button type="button" onClick={() => setMode('fechar')} className="h-12 gap-2 bg-gradient-to-r from-brand-purple to-primary text-base font-bold text-white">
+          <Lock className="h-4 w-4" />
+          Começar fechamento
+        </Button>
+
+        <div className="flex flex-col">
+          <span className="mb-1 text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">Movimentos de hoje</span>
+          {timeline.length === 0 ? (
+            <p className="py-4 text-center text-xs text-muted-foreground">Nada registrado ainda.</p>
+          ) : (
+            timeline.slice(0, 12).map((e, i) => {
+              const tone =
+                e.kind === 'out'
+                  ? 'bg-destructive/10 text-destructive'
+                  : e.kind === 'in'
+                    ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                    : e.kind === 'fiado'
+                      ? 'bg-amber-500/10 text-amber-600'
+                      : e.kind === 'open'
+                        ? 'bg-accent text-brand-purple'
+                        : 'bg-primary/10 text-primary'
+              const Icon = e.kind === 'out' ? ArrowUpFromLine : e.kind === 'in' ? ArrowDownToLine : e.kind === 'fiado' ? Wallet : e.kind === 'open' ? Unlock : ShoppingBag
+              return (
+                <div key={i} className="flex items-center gap-2.5 border-b border-border py-2 text-xs last:border-0">
+                  <span className="w-10 shrink-0 font-bold text-muted-foreground">{hhmm(e.at)}</span>
+                  <span className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${tone}`}>
+                    <Icon className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <b className="block truncate text-[12.5px]">{e.title}</b>
+                    <span className="block truncate text-muted-foreground">{e.detail}</span>
+                  </span>
+                  <span className={`shrink-0 font-extrabold tabular-nums ${e.amount < 0 ? 'text-destructive' : ''}`}>
+                    {e.amount < 0 ? `− ${formatBRL(-e.amount)}` : formatBRL(e.amount)}
+                  </span>
+                </div>
+              )
+            })
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  function renderClose() {
+    const r = cashState.received
+    return (
+      <div className="flex flex-col gap-4">
+        {cashState.stale && session && (
+          <p className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs font-semibold text-amber-800 dark:text-amber-300">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            Este caixa foi aberto em {ddmm(session.openedAt)} e não foi fechado. Feche-o para abrir o de hoje.
+          </p>
+        )}
+        <div className="flex gap-1.5">
+          <span className="h-1.5 flex-1 rounded-full bg-brand-purple" />
+          <span className={`h-1.5 flex-1 rounded-full ${hasCount ? 'bg-brand-purple' : 'bg-border'}`} />
+          <span className="h-1.5 flex-1 rounded-full bg-border" />
+        </div>
+
+        <section className="flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-brand-purple font-heading text-xs font-extrabold text-brand-purple-foreground">1</span>
+            <h3 className="font-heading text-sm font-extrabold">Confira os recebimentos</h3>
+          </div>
+          <p className="text-[11px] text-muted-foreground">Marque quando bater com o extrato do banco e o relatório da maquininha.</p>
+          <CheckRow k="pix" title={`Pix · ${formatBRL(r.pix)}`} sub={`${cashState.receivedCount.pix} recebimentos no extrato do banco`} />
+          <CheckRow k="cartao" title={`Cartão · ${formatBRL(r.cartao)}`} sub={`${cashState.receivedCount.cartao} recebimentos no relatório da maquininha`} />
+          <CheckRow k="fiado" title={`Fiado · ${formatBRL(cashState.newFiado.total)}`} sub={`${cashState.newFiado.count} ${cashState.newFiado.count === 1 ? 'venda' : 'vendas'} a receber feitas hoje`} />
+        </section>
+
+        <section className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-brand-purple font-heading text-xs font-extrabold text-brand-purple-foreground">2</span>
+              <h3 className="font-heading text-sm font-extrabold">Conte a gaveta</h3>
+            </div>
+            <button type="button" onClick={() => setTypeTotal((v) => !v)} className="text-[11px] font-bold text-primary hover:underline cursor-pointer">
+              {typeTotal ? 'Contar por cédula' : 'Prefiro digitar o total'}
+            </button>
+          </div>
+          {typeTotal ? (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="cash-typed-total">Total contado na gaveta (R$)</Label>
+              <Input id="cash-typed-total" inputMode="decimal" placeholder="0,00" value={typedTotal} onChange={(e) => setTypedTotal(e.target.value)} className="h-11 text-base font-bold" />
+            </div>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-2">
+                {BILLS.map((b) => {
+                  const qty = bills[String(b)] || 0
+                  return (
+                    <div key={b} className="flex items-center gap-2 rounded-xl border border-border bg-background p-1.5">
+                      <span className="flex h-8 w-14 shrink-0 items-center justify-center rounded-md bg-emerald-500/15 font-heading text-xs font-extrabold text-emerald-800 dark:text-emerald-300">
+                        R$ {b}
+                      </span>
+                      <span className="hidden text-[10px] font-semibold text-muted-foreground tabular-nums min-[380px]:block">{formatBRL(b * qty)}</span>
+                      <span className="ml-auto flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setBills((x) => ({ ...x, [String(b)]: Math.max(0, (x[String(b)] || 0) - 1) }))}
+                          className="h-7 w-7 rounded-lg border border-border bg-card font-extrabold cursor-pointer"
+                          aria-label={`Menos uma nota de ${b}`}
+                        >
+                          −
+                        </button>
+                        <input
+                          inputMode="numeric"
+                          value={qty === 0 ? '' : String(qty)}
+                          placeholder="0"
+                          onChange={(e) => {
+                            const n = Math.max(0, Math.floor(Number(e.target.value.replace(/\D/g, '')) || 0))
+                            setBills((x) => ({ ...x, [String(b)]: n }))
+                          }}
+                          className="h-7 w-8 rounded-md border border-border bg-card text-center text-xs font-extrabold"
+                          aria-label={`Quantidade de notas de ${b}`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setBills((x) => ({ ...x, [String(b)]: (x[String(b)] || 0) + 1 }))}
+                          className="h-7 w-7 rounded-lg border border-border bg-card font-extrabold cursor-pointer"
+                          aria-label={`Mais uma nota de ${b}`}
+                        >
+                          +
+                        </button>
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="cash-coins">Moedas (total em R$)</Label>
+                <Input id="cash-coins" inputMode="decimal" placeholder="0,00" value={coins} onChange={(e) => setCoins(e.target.value)} className="h-10 font-bold" />
+              </div>
+              <div className="flex items-center justify-between text-sm">
+                <b>Total contado</b>
+                <b className="font-heading tabular-nums">{formatBRL(Number.isNaN(counted) ? 0 : counted)}</b>
+              </div>
+            </>
+          )}
+        </section>
+
+        <section className="flex flex-col gap-2">
+          <div className="flex items-center gap-2">
+            <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-brand-purple font-heading text-xs font-extrabold text-brand-purple-foreground">3</span>
+            <h3 className="font-heading text-sm font-extrabold">Confirme o fechamento</h3>
+          </div>
+          {ledger}
+          {diffBox}
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="cash-notes">Observação (opcional)</Label>
+            <Input id="cash-notes" placeholder="Ex.: R$ 2 de troco dado a mais" value={notes} onChange={(e) => setNotes(e.target.value)} className="h-10" />
+          </div>
+          <div className="grid grid-cols-[auto_1fr] gap-2">
+            {!cashState.stale && (
+              <Button type="button" variant="outline" onClick={() => setMode('dia')} className="h-12">
+                Voltar
+              </Button>
+            )}
+            <Button
+              type="button"
+              onClick={handleClose}
+              disabled={busy || !hasCount}
+              className={`h-12 gap-2 bg-gradient-to-r from-brand-purple to-primary text-base font-bold text-white ${cashState.stale ? 'col-span-2' : ''}`}
+            >
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4" />}
+              Fechar caixa
+            </Button>
+          </div>
+        </section>
+      </div>
+    )
+  }
+
+  function renderClosed(c: CashClosure) {
+    const d = c.cashDifference != null ? Number(c.cashDifference) : null
+    return (
+      <div className="flex flex-col items-center gap-4 py-2 text-center">
+        <span className="flex h-14 w-14 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-600">
+          <Check className="h-8 w-8" strokeWidth={3} />
+        </span>
+        <div>
+          <p className="font-heading text-lg font-extrabold">Caixa fechado</p>
+          <p className="text-sm text-muted-foreground">
+            {c.salesCount} vendas · {formatBRL(Number(c.totalSales))}
+          </p>
+          {d !== null && (
+            <p className={`mt-1 text-sm font-extrabold ${Math.abs(d) < 0.005 ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'}`}>
+              {Math.abs(d) < 0.005 ? '✓ Gaveta conferiu' : `${d < 0 ? 'Faltou' : 'Sobrou'} ${formatBRL(Math.abs(d))} na gaveta`}
+            </p>
+          )}
+        </div>
+        <div className="grid w-full gap-2 sm:grid-cols-2">
+          <Button type="button" onClick={() => generateCashClosurePDF(c)} className="h-11 gap-2 bg-emerald-600 font-bold text-white hover:bg-emerald-700">
+            <FileText className="h-4 w-4" />
+            Baixar comprovante (PDF)
+          </Button>
+          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} className="h-11 font-bold">
+            Fechar janela
+          </Button>
+        </div>
+        <p className="text-[11px] text-muted-foreground">Amanhã, abra o caixa com o dinheiro que ficou na gaveta.</p>
+      </div>
+    )
+  }
+
+  function renderHistory() {
+    if (cashClosures.length === 0) {
+      return <p className="py-8 text-center text-sm text-muted-foreground">Nenhum caixa fechado ainda.</p>
+    }
+    return (
+      <ul className="flex flex-col">
+        {cashClosures.map((c) => {
+          const d = c.cashDifference != null ? Number(c.cashDifference) : null
+          return (
+            <li key={c.id} className="flex items-center gap-3 border-b border-border py-2.5 last:border-0">
+              <span className="min-w-0 flex-1">
+                <b className="block text-sm">
+                  {new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(c.closedAt))}
+                  <span className="ml-1.5 text-xs font-medium text-muted-foreground">às {hhmm(c.closedAt)}</span>
+                </b>
+                <span className="text-xs text-muted-foreground">
+                  {c.salesCount} vendas · {formatBRL(Number(c.totalSales))}
+                </span>
+              </span>
+              {d !== null ? (
+                <span className={`shrink-0 text-xs font-extrabold ${Math.abs(d) < 0.005 ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'}`}>
+                  {Math.abs(d) < 0.005 ? '✓ conferiu' : `${d < 0 ? 'falta' : 'sobra'} ${formatBRL(Math.abs(d))}`}
+                </span>
+              ) : (
+                <span className="shrink-0 text-[11px] text-muted-foreground">sem contagem</span>
+              )}
+              <button
+                type="button"
+                onClick={() => generateCashClosurePDF(c)}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-brand-purple hover:bg-brand-purple/10 cursor-pointer"
+                aria-label="Baixar comprovante do fechamento"
+                title="Baixar PDF"
+              >
+                <FileText className="h-4 w-4" />
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+    )
   }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto p-4 sm:p-6">
-        <DialogHeader className="pb-2 border-b border-border">
-          <div className="flex items-center justify-between gap-2 flex-wrap">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                <Receipt className="h-5 w-5" />
-              </span>
-              <div>
-                <DialogTitle className="font-heading text-lg font-bold text-foreground">
-                  Controle de Caixa & Fechamento
-                </DialogTitle>
-                <DialogDescription className="text-xs text-muted-foreground">
-                  Gerencie vendas e compras do dia, zere o caixa e consulte o histórico de fechamentos.
-                </DialogDescription>
-              </div>
+      <DialogContent className="max-h-[90vh] overflow-y-auto p-4 sm:max-w-xl sm:p-6">
+        <DialogHeader>
+          <div className="flex items-center gap-2">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+              <Receipt className="h-5 w-5" />
             </div>
-
-            <div className="flex items-center gap-1 bg-muted p-1 rounded-xl">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('current')
-                  setIsConfirming(false)
-                }}
-                className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-all cursor-pointer ${
-                  activeTab === 'current'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                Caixa de Hoje
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('history')
-                  setIsConfirming(false)
-                }}
-                className={`text-xs font-bold px-3 py-1.5 rounded-lg transition-all flex items-center gap-1.5 cursor-pointer ${
-                  activeTab === 'history'
-                    ? 'bg-background text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                <span>Histórico de Caixas</span>
-                {cashClosures.length > 0 && (
-                  <Badge variant="secondary" className="h-4 px-1.5 text-[10px] rounded-full">
-                    {cashClosures.length}
-                  </Badge>
-                )}
-              </button>
+            <div>
+              <DialogTitle>Caixa</DialogTitle>
+              <DialogDescription>Abrir, acompanhar o dia e fechar conferindo a gaveta.</DialogDescription>
             </div>
+          </div>
+          <div className="mt-2 inline-flex self-start rounded-xl border border-border bg-muted p-0.5">
+            {([
+              ['hoje', 'Caixa de hoje'],
+              ['historico', 'Fechamentos anteriores'],
+            ] as const).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setTab(k)}
+                aria-pressed={tab === k}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold cursor-pointer ${tab === k ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'}`}
+              >
+                {label}
+              </button>
+            ))}
           </div>
         </DialogHeader>
 
-        {activeTab === 'current' ? (
-          <div className="@container space-y-4 pt-2">
-            <div className="grid grid-cols-1 @xl:grid-cols-3 gap-2.5">
-              <div className="rounded-2xl bg-primary/5 border border-primary/20 p-4">
-                <span className="text-xs font-bold uppercase tracking-wider text-primary block">Vendas do Dia</span>
-                <span className="font-heading text-lg sm:text-xl font-extrabold text-foreground block mt-0.5 tabular-nums leading-tight whitespace-nowrap">
-                  {formatBRL(summary.totalSales)}
-                </span>
-                <div className="flex flex-wrap gap-1 mt-2 text-[10px] text-muted-foreground">
-                  <span className="bg-primary/10 text-primary px-1.5 py-0.5 rounded-md font-semibold">
-                    Pix: {formatBRL(summary.paymentBreakdown.Pix)}
-                  </span>
-                  <span className="bg-muted px-1.5 py-0.5 rounded-md font-semibold">
-                    Cartão: {formatBRL(summary.paymentBreakdown['Cartão'])}
-                  </span>
-                  <span className="bg-muted px-1.5 py-0.5 rounded-md font-semibold">
-                    Dinheiro: {formatBRL(summary.paymentBreakdown.Dinheiro)}
-                  </span>
-                </div>
-              </div>
-
-              <div className="rounded-2xl bg-amber-500/5 border border-amber-500/20 p-4">
-                <span className="text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 block">
-                  Compras / Custo
-                </span>
-                <span className="font-heading text-lg sm:text-xl font-extrabold text-amber-700 dark:text-amber-400 block mt-0.5 tabular-nums leading-tight whitespace-nowrap">
-                  {formatBRL(summary.totalPurchases)}
-                </span>
-                <div className="text-[11px] text-muted-foreground mt-2 space-y-0.5">
-                  <div>CMV Vendas: {formatBRL(summary.costOfSold)}</div>
-                  <div>Reposições Estoque: {formatBRL(summary.restockPurchases)}</div>
-                </div>
-              </div>
-
-              <div className="rounded-2xl bg-emerald-500/5 border border-emerald-500/20 p-4">
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 block">
-                  Saldo Líquido
-                </span>
-                <span className="font-heading text-lg sm:text-xl font-extrabold text-emerald-600 dark:text-emerald-400 block mt-0.5 tabular-nums leading-tight whitespace-nowrap">
-                  {formatBRL(summary.netProfit)}
-                </span>
-                <div className="text-[11px] text-muted-foreground mt-2">
-                  <div>{summary.countSales} vendas registradas</div>
-                  <div>{summary.itemsSold} peças vendidas</div>
-                </div>
-              </div>
-            </div>
-
-            {summary.totalPending > 0 && (
-              <div className="rounded-xl bg-amber-500/10 border border-amber-500/25 px-4 py-2.5 flex items-center justify-between text-xs text-amber-800 dark:text-amber-300">
-                <span className="font-semibold">Fiados a Receber de Hoje:</span>
-                <span className="font-heading font-extrabold text-sm">{formatBRL(summary.totalPending)}</span>
-              </div>
-            )}
-
-            <div>
-              <div className="flex items-center justify-between gap-2 mb-2.5">
-                <h3 className="font-heading text-sm font-bold text-brand-purple flex items-center gap-1.5">
-                  <span>Histórico de Vendas Feitas no Dia</span>
-                  <Badge variant="outline" className="text-xs">
-                    {openSales.length}
-                  </Badge>
-                </h3>
-              </div>
-
-              <div className="relative mb-2">
-                <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-                <Input
-                  placeholder="Filtrar vendas por cliente ou produto..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="pl-9 h-8 text-xs rounded-xl"
-                />
-              </div>
-
-              <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                {filteredSales.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-                    {openSales.length === 0
-                      ? 'Nenhuma venda ativa registrada no caixa atual.'
-                      : 'Nenhuma venda encontrada para esta busca.'}
-                  </div>
-                ) : (
-                  filteredSales.map((sale) => (
-                    <div
-                      key={sale.key}
-                      className="rounded-xl border border-border bg-card p-3 flex items-center justify-between gap-3 text-xs shadow-2xs hover:border-primary/40 transition-all"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-bold text-foreground truncate">{sale.customerName}</span>
-                          <span className="text-[10px] text-muted-foreground">
-                            às {formatShortDateTime(sale.createdAt)}
-                          </span>
-                          {sale.paymentStatus === 'pending' && (
-                            <Badge variant="outline" className="bg-amber-500/10 text-amber-600 border-amber-500/20 text-[9px] py-0 px-1.5 font-bold">
-                              Fiado
-                            </Badge>
-                          )}
-                        </div>
-                        <p className="text-[11px] text-muted-foreground truncate mt-0.5">{sale.productSummary}</p>
-                      </div>
-
-                      <div className="text-right shrink-0">
-                        <span className="font-heading font-extrabold text-sm text-foreground block">
-                          {formatBRL(sale.total)}
-                        </span>
-                        <Badge variant="outline" className="text-[9px] py-0 px-1.5 font-semibold">
-                          {sale.paymentMethod}
-                        </Badge>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-
-            <div className="pt-3 border-t border-border">
-              {isConfirming ? (
-                <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4 space-y-3">
-                  <div className="flex items-center gap-2 text-destructive">
-                    <AlertTriangle className="h-5 w-5 shrink-0" />
-                    <div>
-                      <h4 className="font-bold text-sm leading-tight">Confirmar Fechamento e Zeramento do Caixa?</h4>
-                      <p className="text-xs text-muted-foreground mt-0.5">
-                        Isso salvará um registro permanente com o total de vendas ({formatBRL(summary.totalSales)}),
-                        compras ({formatBRL(summary.totalPurchases)}) e saldo ({formatBRL(summary.netProfit)}), arquivando
-                        as vendas na aba de histórico e iniciando um novo caixa zerado.
-                      </p>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-semibold text-foreground block mb-1">
-                      Observações do Fechamento (opcional):
-                    </label>
-                    <Input
-                      placeholder="Ex: Fechamento normal de sábado, sangria realizada..."
-                      value={closureNotes}
-                      onChange={(e) => setClosureNotes(e.target.value)}
-                      className="text-xs rounded-xl h-9"
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2 pt-1">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setIsConfirming(false)}
-                      disabled={isPending}
-                      className="rounded-xl"
-                    >
-                      Voltar
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="destructive"
-                      size="sm"
-                      onClick={handleExecuteClose}
-                      disabled={isPending}
-                      className="rounded-xl font-bold"
-                    >
-                      {isPending ? 'Fechando e Registrando...' : 'Confirmar e Zerar Caixa'}
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <p className="text-xs text-muted-foreground">
-                    Ao zerar o caixa, o histórico e valores de hoje serão salvos na aba <strong>Histórico de Caixas</strong>.
-                  </p>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setIsConfirming(true)}
-                    className="border-destructive/30 text-destructive hover:bg-destructive/10 font-bold gap-2 rounded-xl h-10 px-4"
-                  >
-                    <RefreshCw className="h-4 w-4" />
-                    <span>Zerar Caixa / Iniciar Novo Dia</span>
-                  </Button>
-                </div>
-              )}
-            </div>
-          </div>
-        ) : (
-          <div className="space-y-3 pt-2">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs text-muted-foreground">
-                Todos os fechamentos de caixa registrados anteriormente com seus totais e lista de vendas.
-              </p>
-              <Badge variant="outline" className="text-xs font-bold text-primary">
-                {cashClosures.length} fechamentos
-              </Badge>
-            </div>
-
-            {cashClosures.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-border p-10 text-center">
-                <Receipt className="h-8 w-8 text-muted-foreground/50 mx-auto mb-2" />
-                <h4 className="font-heading font-bold text-sm text-foreground">Nenhum caixa fechado registrado ainda</h4>
-                <p className="text-xs text-muted-foreground mt-1 max-w-sm mx-auto">
-                  Quando você fechar ou zerar o caixa na aba anterior, um registro completo ficará salvo aqui com todos os totais e histórico de vendas.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-3 max-h-[60vh] overflow-y-auto pr-1">
-                {cashClosures.map((closure) => (
-                  <ArchivedClosureCard key={closure.id} closure={closure} />
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        <div className="mt-2">
+          {tab === 'historico'
+            ? renderHistory()
+            : closed
+              ? renderClosed(closed)
+              : !cashState.available
+                ? renderNotReady()
+                : !session
+                  ? renderOpen()
+                  : mode === 'fechar'
+                    ? renderClose()
+                    : renderDay()}
+        </div>
       </DialogContent>
     </Dialog>
   )

@@ -109,7 +109,8 @@ export function ReportsAnalysis({
   ]
 
   function buildReport(): AnalysisReport {
-    const deltaText = (d: number | null) => (d === null ? null : `${d >= 0 ? '+' : '−'}${fmtPct(d)}`)
+    // Hífen comum: o sinal "−" não existe na fonte do PDF
+    const deltaText = (d: number | null) => (d === null ? null : `${d >= 0 ? '+' : '-'}${fmtPct(d)}`)
     return {
       periodTitle: spec.title,
       compareLabel: comparing && spec.prev ? spec.prev.label : null,

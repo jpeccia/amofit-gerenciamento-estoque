@@ -8,6 +8,10 @@ import { headers } from 'next/headers'
 import { revalidatePath } from 'next/cache'
 import { PAYMENT_METHODS, type CashClosure, type Movement, type Summary } from '@/lib/constants'
 import { randomUUID } from 'crypto'
+import { startOfDayBR, startOfMonthBR } from '@/lib/br-time'
+import { computeMetricsFromMovements } from '@/lib/sales-metrics'
+import { cashSchemaReady } from '@/lib/db'
+import { recordPayment, voidPayments } from '@/lib/cash-ledger'
 
 async function getUserId() {
   const session = await auth.api.getSession({ headers: await headers() })
@@ -189,6 +193,7 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
   }
 
   try {
+    let paidTotal = 0 // valor recebido na hora (para o caixa)
     await db.transaction(async (tx) => {
       const lines: {
         item: (typeof input.items)[number]
@@ -259,6 +264,7 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
       const discountCents = Math.min(subtotalCents, Math.round((input.discount || 0) * 100))
       const discountShares = distributeCents(discountCents, lineCents)
       const initialStatus = input.paymentStatus || 'paid'
+      paidTotal = initialStatus === 'paid' ? (subtotalCents - discountCents) / 100 : 0
 
       for (let i = 0; i < lines.length; i++) {
         const l = lines[i]
@@ -289,6 +295,11 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
         })
       }
     })
+
+    // Dinheiro recebido na hora, para o caixa (nunca impede a venda se falhar)
+    if (paidTotal > 0) {
+      await recordPayment({ userId, amount: paidTotal, method: input.paymentMethod, kind: 'venda', saleGroupId })
+    }
 
     revalidatePath('/')
     return { success: true }
@@ -390,85 +401,7 @@ export async function registerReturn(input: {
   revalidatePath('/')
 }
 
-interface MovementMetricRecord {
-  id: number
-  productId: number | null
-  type: string
-  total: string
-  quantity: number
-  unitCost: string | null
-  paymentMethod: string
-  paymentStatus: string
-  amountPaid: string | null
-  saleGroupId: string | null
-}
-
-/**
- * Pure calculation function that determines monetary, inventory, and payment metrics.
- *
- * @param records Collection of movement records.
- * @param costMap Mapping of product IDs to unit cost prices.
- * @returns Summary metrics aggregate.
- */
-function computeMetricsFromMovements(
-  records: MovementMetricRecord[],
-  costMap: Map<number, number>
-): Summary {
-  const uniqueSaleGroups = new Set<string>()
-  let totalSales = 0
-  let countSales = 0
-  let countReturns = 0
-  let itemsSold = 0
-  let totalPending = 0
-  let costOfSold = 0
-  let restockPurchases = 0
-  const paymentBreakdown = { Pix: 0, 'Cartão': 0, Dinheiro: 0 }
-
-  for (const m of records) {
-    const unitC = m.unitCost ? Number(m.unitCost) : (m.productId ? costMap.get(m.productId) ?? 0 : 0)
-    if (m.type === 'sale') {
-      const val = Number(m.total)
-      totalSales += val
-      itemsSold += m.quantity
-      costOfSold += unitC * m.quantity
-      if (m.paymentStatus === 'pending') {
-        totalPending += val - Number(m.amountPaid || 0)
-      }
-      if (m.paymentMethod === 'Pix') {
-        paymentBreakdown.Pix += val
-      } else if (m.paymentMethod === 'Cartão') {
-        paymentBreakdown['Cartão'] += val
-      } else if (m.paymentMethod === 'Dinheiro') {
-        paymentBreakdown.Dinheiro += val
-      }
-      const groupKey = m.saleGroupId || `single-${m.id}`
-      if (!uniqueSaleGroups.has(groupKey)) {
-        uniqueSaleGroups.add(groupKey)
-        countSales += 1
-      }
-    } else if (m.type === 'return') {
-      countReturns += 1
-    } else if (m.type === 'restock') {
-      restockPurchases += unitC * m.quantity
-    }
-  }
-
-  const totalPurchases = costOfSold + restockPurchases
-  const netProfit = totalSales - totalPurchases
-
-  return {
-    totalSales,
-    totalPurchases,
-    netProfit,
-    countSales,
-    countReturns,
-    itemsSold,
-    totalPending,
-    paymentBreakdown,
-    costOfSold,
-    restockPurchases,
-  }
-}
+// computeMetricsFromMovements vive em lib/sales-metrics.ts (usado também pelo caixa)
 
 /**
  * Retrieves the daily summary metrics for currently unclosed transactions of the authenticated user.
@@ -478,8 +411,8 @@ function computeMetricsFromMovements(
 export async function getTodaySummary(): Promise<Summary> {
   try {
     const userId = await getUserId()
-    const now = new Date()
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+    // Início do dia no fuso de São Paulo (o servidor roda em UTC)
+    const todayStart = startOfDayBR()
 
     const [todayMovements, userProducts] = await Promise.all([
       db
@@ -645,8 +578,8 @@ async function summarizeSince(since: Date | null, label: string): Promise<Period
  * Sales summary for the current calendar month (never reset by cash closures).
  */
 export async function getMonthSummary(): Promise<PeriodSummary> {
-  const now = new Date()
-  return summarizeSince(new Date(now.getFullYear(), now.getMonth(), 1), 'month')
+  // Início do mês no fuso de São Paulo (o servidor roda em UTC)
+  return summarizeSince(startOfMonthBR(), 'month')
 }
 
 /**
@@ -846,11 +779,22 @@ export async function undoMovement(movementId: number): Promise<{
           .set({ deletedAt: new Date() })
           .where(eq(sales.id, mov.id))
       }
-      return { success: true }
+      return {
+        success: true,
+        undoneSale: movement.type === 'sale' ? { saleGroupId: movement.saleGroupId, saleId: movement.id } : null,
+      }
     })
 
+    // Venda desfeita: o dinheiro dela sai da conta do caixa
+    if (result.undoneSale) {
+      await voidPayments(userId, {
+        saleGroupId: result.undoneSale.saleGroupId,
+        saleId: result.undoneSale.saleGroupId ? null : result.undoneSale.saleId,
+      })
+    }
+
     revalidatePath('/')
-    return result
+    return { success: true }
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : ''
     const isNotFound = errorMsg === 'MOVEMENT_NOT_FOUND'
@@ -933,6 +877,8 @@ export async function getTodaySales(): Promise<Movement[]> {
  */
 export async function getCashClosures(): Promise<CashClosure[]> {
   try {
+    // As colunas novas do fechamento são criadas quando o app sobe: espera ficarem prontas
+    await cashSchemaReady
     const userId = await getUserId()
     const records = await db
       .select()
@@ -1145,7 +1091,7 @@ export async function clearTodaySales(): Promise<{
  * @param saleId The database ID of the sale to mark as paid.
  * @returns A promise resolving to a success indicator or standard API error response.
  */
-export async function markSaleAsPaid(saleId: number, amount?: number): Promise<{
+export async function markSaleAsPaid(saleId: number, amount?: number, method?: string): Promise<{
   success: boolean
   error?: {
     error: string
@@ -1202,6 +1148,9 @@ export async function markSaleAsPaid(saleId: number, amount?: number): Promise<{
       }
     }
 
+    // Quanto entrou de fato agora (para o caixa, com a forma de pagamento do recebimento)
+    let receivedNow = 0
+
     if (sale.saleGroupId) {
       const groupSales = await db
         .select()
@@ -1210,11 +1159,12 @@ export async function markSaleAsPaid(saleId: number, amount?: number): Promise<{
         .orderBy(sales.id)
 
       const groupTotal = groupSales.reduce((sum, s) => sum + Number(s.total), 0)
+      const groupCurrentPaid = groupSales.reduce((sum, s) => sum + Number(s.amountPaid || '0'), 0)
 
       if (amount !== undefined && amount > 0) {
-        const groupCurrentPaid = groupSales.reduce((sum, s) => sum + Number(s.amountPaid || '0'), 0)
         let newCumulativePaid = groupCurrentPaid + amount
         newCumulativePaid = Math.min(newCumulativePaid, groupTotal)
+        receivedNow = newCumulativePaid - groupCurrentPaid
 
         await db.transaction(async (tx) => {
           for (const item of groupSales) {
@@ -1239,6 +1189,7 @@ export async function markSaleAsPaid(saleId: number, amount?: number): Promise<{
           }
         })
       } else {
+        receivedNow = groupTotal - groupCurrentPaid
         await db.transaction(async (tx) => {
           for (const item of groupSales) {
             await tx
@@ -1255,6 +1206,7 @@ export async function markSaleAsPaid(saleId: number, amount?: number): Promise<{
     } else {
       let newAmountPaid: number
       let newStatus = 'paid'
+      const previousPaid = Number(sale.amountPaid || '0')
 
       if (amount !== undefined && amount > 0) {
         newAmountPaid = Number(sale.amountPaid || '0') + amount
@@ -1290,6 +1242,19 @@ export async function markSaleAsPaid(saleId: number, amount?: number): Promise<{
           },
         }
       }
+      receivedNow = newAmountPaid - previousPaid
+    }
+
+    // Fiado recebido: entra no caixa com a forma de pagamento informada
+    if (receivedNow > 0.001) {
+      await recordPayment({
+        userId,
+        amount: receivedNow,
+        method: method && PAYMENT_METHODS.includes(method as any) ? method : sale.paymentMethod,
+        kind: 'fiado',
+        saleGroupId: sale.saleGroupId,
+        saleId: sale.saleGroupId ? null : sale.id,
+      })
     }
 
     revalidatePath('/')
@@ -1648,11 +1613,44 @@ export async function updateSale(
           .where(eq(sales.id, r.id))
       }
 
-      return { success: true }
+      const oldPaid = groupSales.reduce((sum, r) => sum + Number(r.amountPaid || 0), 0)
+      return {
+        success: true,
+        ledger: {
+          oldPaid,
+          newPaid: newGroupPaid,
+          oldMethod: sale.paymentMethod,
+          groupId: groupId ?? null,
+          oldGroupId: sale.saleGroupId,
+          saleId: sale.id,
+          saleCreatedAt: sale.createdAt,
+        },
+      }
     })
 
+    // Caixa: só mexe nos pagamentos se o valor pago ou a forma de pagamento mudaram
+    const l = result.ledger
+    const methodChanged = l.oldMethod !== input.paymentMethod
+    const paidDelta = Math.round((l.newPaid - l.oldPaid) * 100) / 100
+    if (!methodChanged && paidDelta > 0) {
+      // Recebeu mais agora (ex.: marcou como pago pela edição)
+      await recordPayment({ userId, amount: paidDelta, method: input.paymentMethod, kind: 'fiado', saleGroupId: l.groupId, saleId: l.groupId ? null : l.saleId })
+    } else if (methodChanged || paidDelta < 0) {
+      // Correção: refaz o registro da venda com o valor e a forma atuais
+      await voidPayments(userId, { saleGroupId: l.oldGroupId || l.groupId, saleId: l.saleId })
+      await recordPayment({
+        userId,
+        amount: l.newPaid,
+        method: input.paymentMethod,
+        kind: 'ajuste',
+        saleGroupId: l.groupId,
+        saleId: l.groupId ? null : l.saleId,
+        createdAt: l.saleCreatedAt,
+      })
+    }
+
     revalidatePath('/')
-    return result
+    return { success: true }
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : ''
     const isNotFound = errorMsg === 'SALE_NOT_FOUND' || errorMsg === 'PRODUCT_NOT_FOUND'

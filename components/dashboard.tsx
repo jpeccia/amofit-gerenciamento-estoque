@@ -21,6 +21,8 @@ import { authClient } from '@/lib/auth-client'
 import { StockList } from '@/components/stock-list'
 import { RecentMovements } from '@/components/recent-movements'
 import { ReportsAnalysis } from '@/components/reports-analysis'
+import { ReceivePaymentDialog, type ReceiveTarget } from '@/components/receive-payment-dialog'
+import type { CashState } from '@/app/actions/cash'
 import { RecentHistory } from '@/components/recent-history'
 import { SaleDialog } from '@/components/sale-dialog'
 import { ReturnDialog } from '@/components/return-dialog'
@@ -38,7 +40,6 @@ import {
   undoMovement,
   markSaleAsPaid,
   updateSale,
-  closeCashRegister,
 } from '@/app/actions/sales'
 import { createProduct, adjustStock, deleteProduct, updateProduct } from '@/app/actions/products'
 import { formatBRL, type CashClosure, type Movement, type Product, type Summary } from '@/lib/constants'
@@ -77,6 +78,7 @@ export function Dashboard({
   allSales,
   allReturns = [],
   cashClosures = [],
+  cashState,
 }: {
   userName: string
   products: Product[]
@@ -87,6 +89,7 @@ export function Dashboard({
   allSales: Movement[]
   allReturns?: Movement[]
   cashClosures?: CashClosure[]
+  cashState: CashState
 }) {
   const router = useRouter()
   const [saleOpen, setSaleOpen] = useState(false)
@@ -227,8 +230,8 @@ export function Dashboard({
     router.refresh()
   }
 
-  const handleMarkSaleAsPaid = async (saleId: number, amount?: number) => {
-    const response = await markSaleAsPaid(saleId, amount)
+  const handleMarkSaleAsPaid = async (saleId: number, amount?: number, method?: string) => {
+    const response = await markSaleAsPaid(saleId, amount, method)
     if (response && !response.success && response.error) {
       throw new Error(response.error.message)
     }
@@ -282,13 +285,8 @@ export function Dashboard({
     router.refresh()
   }
 
-  const handleCloseCashRegister = async (notes?: string) => {
-    const response = await closeCashRegister(notes)
-    if (response && !response.success && response.error) {
-      throw new Error(response.error.message)
-    }
-    router.refresh()
-  }
+  // "Receber" fiado pela home: abre a janela com valor e forma de pagamento
+  const [receiveTarget, setReceiveTarget] = useState<ReceiveTarget | null>(null)
 
   const navHandlers = {
     active: 'resumo' as const,
@@ -563,6 +561,15 @@ export function Dashboard({
             movements={movements}
             onUndoMovement={handleUndoMovement}
             onMarkSaleAsPaid={handleMarkSaleAsPaid}
+            onReceive={(m) =>
+              setReceiveTarget({
+                id: m.id,
+                name: m.customerName || m.productName,
+                total: Number(m.total),
+                amountPaid: Number(m.amountPaid || 0),
+                defaultMethod: m.paymentMethod,
+              })
+            }
           />
 
           <StockList
@@ -614,9 +621,16 @@ export function Dashboard({
         open={cashRegisterOpen}
         onOpenChange={setCashRegisterOpen}
         summary={summary}
+        cashState={cashState}
         todayMovements={movements}
         cashClosures={cashClosures as CashClosure[]}
-        onCloseCashRegister={handleCloseCashRegister}
+      />
+      <ReceivePaymentDialog
+        target={receiveTarget}
+        onOpenChange={(o) => {
+          if (!o) setReceiveTarget(null)
+        }}
+        onConfirm={handleMarkSaleAsPaid}
       />
     </div>
   )

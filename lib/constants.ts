@@ -95,6 +95,18 @@ export type CashClosure = {
   salesSnapshot: string
   notes?: string | null
   createdAt: Date
+  // Caixa novo (vazios em fechamentos antigos)
+  sessionId?: number | null
+  openingAmount?: string | null
+  cashIn?: string | null
+  cashOut?: string | null
+  fiadoReceived?: string | null
+  expectedCash?: string | null
+  countedCash?: string | null
+  cashDifference?: string | null
+  grossProfit?: string | null
+  countDetail?: string | null
+  checks?: string | null
 }
 
 export function formatBRL(value: number): string {

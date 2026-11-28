@@ -133,7 +133,66 @@ export const cashClosures = pgTable('cash_closures', {
   salesSnapshot: text('salesSnapshot').notNull().default('[]'),
   notes: text('notes'),
   createdAt: timestamp('createdAt').notNull().defaultNow(),
+  // Caixa novo (todas opcionais: fechamentos antigos ficam sem esses dados)
+  sessionId: integer('sessionId'),
+  openingAmount: numeric('openingAmount', { precision: 10, scale: 2 }),
+  cashIn: numeric('cashIn', { precision: 10, scale: 2 }),
+  cashOut: numeric('cashOut', { precision: 10, scale: 2 }),
+  fiadoReceived: numeric('fiadoReceived', { precision: 10, scale: 2 }),
+  expectedCash: numeric('expectedCash', { precision: 10, scale: 2 }),
+  countedCash: numeric('countedCash', { precision: 10, scale: 2 }),
+  cashDifference: numeric('cashDifference', { precision: 10, scale: 2 }),
+  grossProfit: numeric('grossProfit', { precision: 10, scale: 2 }),
+  countDetail: text('countDetail'),
+  checks: text('checks'),
 }, (table) => [
   index('cash_closures_user_id_idx').on(table.userId),
   index('cash_closures_closed_at_idx').on(table.closedAt),
+])
+
+/** Um caixa aberto (do "Abrir caixa" até o fechamento). */
+export const cashSessions = pgTable('cash_sessions', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  openedAt: timestamp('openedAt').notNull().defaultNow(),
+  openingAmount: numeric('openingAmount', { precision: 10, scale: 2 }).notNull().default('0.00'),
+  openedByName: text('openedByName'),
+  status: text('status').notNull().default('open'),
+  closedAt: timestamp('closedAt'),
+  closureId: integer('closureId'),
+}, (table) => [
+  index('cash_sessions_user_id_idx').on(table.userId),
+])
+
+/** Dinheiro que entra ou sai da gaveta sem ser venda ("Colocar dinheiro" / "Retirar dinheiro"). */
+export const cashMovements = pgTable('cash_movements', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  sessionId: integer('sessionId').notNull(),
+  type: text('type').notNull(), // 'colocar' | 'retirar'
+  amount: numeric('amount', { precision: 10, scale: 2 }).notNull(),
+  reason: text('reason'),
+  createdByName: text('createdByName'),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+}, (table) => [
+  index('cash_movements_session_idx').on(table.sessionId),
+])
+
+/**
+ * Dinheiro efetivamente recebido, com a forma de pagamento: na venda paga e em cada
+ * recebimento de fiado. É o que a gaveta e a conferência de Pix/cartão usam.
+ */
+export const salePayments = pgTable('sale_payments', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  saleId: integer('saleId'),
+  saleGroupId: text('saleGroupId'),
+  amount: numeric('amount', { precision: 10, scale: 2 }).notNull(),
+  method: text('method').notNull(),
+  kind: text('kind').notNull(), // 'venda' | 'fiado' | 'ajuste'
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+  deletedAt: timestamp('deletedAt'),
+}, (table) => [
+  index('sale_payments_user_created_idx').on(table.userId, table.createdAt),
+  index('sale_payments_group_idx').on(table.saleGroupId),
 ])

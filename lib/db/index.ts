@@ -75,4 +75,67 @@ pool
     console.error('Falha ao rodar schema check / migrações retroativas:', err)
   })
 
+// Caixa novo: abertura, dinheiro colocado/retirado e pagamentos recebidos.
+// Corrente separada da de cima (uma falha lá não impede esta) e só com adições.
+export const cashSchemaReady = pool
+  .query(`
+    CREATE TABLE IF NOT EXISTS cash_sessions (
+      id SERIAL PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "openedAt" TIMESTAMP NOT NULL DEFAULT NOW(),
+      "openingAmount" NUMERIC(10, 2) NOT NULL DEFAULT 0.00,
+      "openedByName" TEXT,
+      "status" TEXT NOT NULL DEFAULT 'open',
+      "closedAt" TIMESTAMP,
+      "closureId" INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS cash_sessions_user_id_idx ON cash_sessions ("userId");
+
+    CREATE TABLE IF NOT EXISTS cash_movements (
+      id SERIAL PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "sessionId" INTEGER NOT NULL,
+      "type" TEXT NOT NULL,
+      "amount" NUMERIC(10, 2) NOT NULL,
+      "reason" TEXT,
+      "createdByName" TEXT,
+      "createdAt" TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS cash_movements_session_idx ON cash_movements ("sessionId");
+
+    CREATE TABLE IF NOT EXISTS sale_payments (
+      id SERIAL PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "saleId" INTEGER,
+      "saleGroupId" TEXT,
+      "amount" NUMERIC(10, 2) NOT NULL,
+      "method" TEXT NOT NULL,
+      "kind" TEXT NOT NULL,
+      "createdAt" TIMESTAMP NOT NULL DEFAULT NOW(),
+      "deletedAt" TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS sale_payments_user_created_idx ON sale_payments ("userId", "createdAt");
+    CREATE INDEX IF NOT EXISTS sale_payments_group_idx ON sale_payments ("saleGroupId");
+  `)
+  .then(() =>
+    pool.query(`
+      ALTER TABLE cash_closures ADD COLUMN IF NOT EXISTS "sessionId" INTEGER;
+      ALTER TABLE cash_closures ADD COLUMN IF NOT EXISTS "openingAmount" NUMERIC(10, 2);
+      ALTER TABLE cash_closures ADD COLUMN IF NOT EXISTS "cashIn" NUMERIC(10, 2);
+      ALTER TABLE cash_closures ADD COLUMN IF NOT EXISTS "cashOut" NUMERIC(10, 2);
+      ALTER TABLE cash_closures ADD COLUMN IF NOT EXISTS "fiadoReceived" NUMERIC(10, 2);
+      ALTER TABLE cash_closures ADD COLUMN IF NOT EXISTS "expectedCash" NUMERIC(10, 2);
+      ALTER TABLE cash_closures ADD COLUMN IF NOT EXISTS "countedCash" NUMERIC(10, 2);
+      ALTER TABLE cash_closures ADD COLUMN IF NOT EXISTS "cashDifference" NUMERIC(10, 2);
+      ALTER TABLE cash_closures ADD COLUMN IF NOT EXISTS "grossProfit" NUMERIC(10, 2);
+      ALTER TABLE cash_closures ADD COLUMN IF NOT EXISTS "countDetail" TEXT;
+      ALTER TABLE cash_closures ADD COLUMN IF NOT EXISTS "checks" TEXT;
+    `)
+  )
+  .then(() => true)
+  .catch((err) => {
+    console.error('Falha ao preparar as tabelas do caixa novo:', err)
+    return false
+  })
+
 export const db = drizzle(pool, { schema })

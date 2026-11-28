@@ -30,10 +30,13 @@ export function RecentHistory({
   movements,
   onUndoMovement,
   onMarkSaleAsPaid,
+  onReceive,
 }: {
   movements: Movement[]
   onUndoMovement: (movementId: number) => Promise<void>
   onMarkSaleAsPaid: (movementId: number) => Promise<void>
+  /** Abre a janela de receber fiado (valor e forma de pagamento). Sem ela, quita direto. */
+  onReceive?: (movement: Movement) => void
 }) {
   const [isPending, startTransition] = useTransition()
 
@@ -248,6 +251,10 @@ export function RecentHistory({
                       type="button"
                       disabled={isPending}
                       onClick={() => {
+                        if (onReceive) {
+                          onReceive(m)
+                          return
+                        }
                         startTransition(async () => {
                           try {
                             await onMarkSaleAsPaid(m.id)

@@ -14,13 +14,15 @@ import {
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { formatBRL } from '@/lib/constants'
+import { formatBRL, PAYMENT_METHODS } from '@/lib/constants'
 
 export interface ReceiveTarget {
   id: number
   name: string
   total: number
   amountPaid: number
+  /** Forma de pagamento sugerida (a da venda). */
+  defaultMethod?: string
 }
 
 /** Lê um valor digitado no formato brasileiro ("1.234,56" ou "1234.56"). */
@@ -43,14 +45,18 @@ export function ReceivePaymentDialog({
 }: {
   target: ReceiveTarget | null
   onOpenChange: (open: boolean) => void
-  onConfirm: (id: number, amount: number) => Promise<void>
+  onConfirm: (id: number, amount: number, method: string) => Promise<void>
 }) {
   const remaining = target ? Math.max(0, Math.round((target.total - target.amountPaid) * 100) / 100) : 0
   const [value, setValue] = useState('')
+  const [method, setMethod] = useState<string>('Pix')
   const [saving, setSaving] = useState(false)
 
   useEffect(() => {
-    if (target) setValue(remaining.toFixed(2).replace('.', ','))
+    if (target) {
+      setValue(remaining.toFixed(2).replace('.', ','))
+      setMethod(target.defaultMethod && PAYMENT_METHODS.includes(target.defaultMethod as never) ? target.defaultMethod : 'Pix')
+    }
   }, [target, remaining])
 
   const amount = parseMoney(value)
@@ -62,7 +68,7 @@ export function ReceivePaymentDialog({
     if (!target || invalid || tooMuch) return
     setSaving(true)
     try {
-      await onConfirm(target.id, amount)
+      await onConfirm(target.id, amount, method)
       toast.success(after <= 0 ? 'Fiado quitado!' : `Recebido ${formatBRL(amount)}. Falta ${formatBRL(after)}.`)
       onOpenChange(false)
     } catch {
@@ -141,6 +147,30 @@ export function ReceivePaymentDialog({
                 <span className="text-xs font-semibold text-muted-foreground">
                   {after <= 0 ? 'Com esse valor o fiado fica quitado.' : `Depois disso ainda faltam ${formatBRL(after)}.`}
                 </span>
+              )}
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <Label>Como a cliente pagou?</Label>
+              <div className="grid grid-cols-3 gap-1.5" role="group" aria-label="Forma de pagamento do recebimento">
+                {PAYMENT_METHODS.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setMethod(m)}
+                    aria-pressed={method === m}
+                    className={`h-10 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                      method === m
+                        ? 'border-brand-purple bg-brand-purple text-brand-purple-foreground shadow-sm'
+                        : 'border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+              {method === 'Dinheiro' && (
+                <span className="text-[11px] font-medium text-muted-foreground">Esse valor entra na conta do dinheiro da gaveta.</span>
               )}
             </div>
 

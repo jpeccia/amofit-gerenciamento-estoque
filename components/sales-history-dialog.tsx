@@ -55,7 +55,7 @@ export function SalesHistoryDialog({
   onOpenChange: (open: boolean) => void
   movements: Movement[]
   products?: Product[]
-  onMarkSaleAsPaid: (id: number, amount?: number) => Promise<void>
+  onMarkSaleAsPaid: (id: number, amount?: number, method?: string) => Promise<void>
   onUndoMovement: (id: number) => Promise<void>
   onEditSale: (sale: Movement) => void
 }) {
@@ -145,8 +145,8 @@ export function SalesHistoryDialog({
   // Comprovante de uma venda já registrada
   const [receiptData, setReceiptData] = useState<ReceiptData | null>(null)
 
-  function handleReceive(id: number, name: string, total: number, amountPaid: number) {
-    setReceiveTarget({ id, name, total, amountPaid })
+  function handleReceive(id: number, name: string, total: number, amountPaid: number, defaultMethod?: string) {
+    setReceiveTarget({ id, name, total, amountPaid, defaultMethod })
   }
 
   /** Monta o comprovante a partir da venda gravada (valores já com desconto, se houve). */
@@ -423,7 +423,7 @@ export function SalesHistoryDialog({
                               <Button
                                 size="sm"
                                 disabled={isPending}
-                                onClick={() => handleReceive(m.id, m.customerName || m.productName, totalNum, paidNum)}
+                                onClick={() => handleReceive(m.id, m.customerName || m.productName, totalNum, paidNum, m.paymentMethod)}
                                 className="bg-amber-500 hover:bg-amber-600 text-white font-bold h-7 px-2.5 text-xs rounded-lg cursor-pointer shrink-0 shadow-sm"
                               >
                                 Receber
