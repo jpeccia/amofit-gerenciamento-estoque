@@ -418,6 +418,8 @@ function computeMetricsFromMovements(
 export async function getTodaySummary(): Promise<Summary> {
   try {
     const userId = await getUserId()
+    const now = new Date()
+    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate())
 
     const [todayMovements, userProducts] = await Promise.all([
       db
@@ -438,7 +440,8 @@ export async function getTodaySummary(): Promise<Summary> {
           and(
             eq(sales.userId, userId),
             isNull(sales.deletedAt),
-            isNull(sales.cashClosedAt)
+            isNull(sales.cashClosedAt),
+            gte(sales.createdAt, todayStart)
           )
         ),
       db

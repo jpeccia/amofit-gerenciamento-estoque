@@ -69,7 +69,14 @@ interface GroupedDailySale {
  * @returns Grouped sales list.
  */
 function groupDailySales(movements: Movement[]): GroupedDailySale[] {
-  const openSales = movements.filter((m) => m.type === 'sale' && !m.cashClosedAt)
+  const now = new Date()
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+  const openSales = movements.filter(
+    (m) =>
+      m.type === 'sale' &&
+      !m.cashClosedAt &&
+      new Date(m.createdAt).getTime() >= todayStart
+  )
   const map = new Map<string, Movement[]>()
 
   for (const sale of openSales) {
