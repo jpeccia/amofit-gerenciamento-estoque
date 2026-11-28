@@ -1416,6 +1416,17 @@ export function SaleScreen({
         barcodes={barcodeMap}
         cartCount={pieces}
         onAdd={(p, color) => addScanned(p, color)}
+        onRemove={(p, color) =>
+          // "Corrigir": a peça errada sai da cesta (uma unidade)
+          setCart((prev) => {
+            const i = prev.findIndex((l) => l.productId === p.id && (l.color || null) === (color || colorsOf(p)[0] || null))
+            const j = i >= 0 ? i : prev.findIndex((l) => l.productId === p.id)
+            if (j < 0) return prev
+            return prev[j].quantity > 1
+              ? prev.map((l, k) => (k === j ? { ...l, quantity: l.quantity - 1 } : l))
+              : prev.filter((_, k) => k !== j)
+          })
+        }
         onLinked={(code, productId, color) => setBarcodeMap((m) => ({ ...m, [code]: { productId, color } }))}
         onGoPay={() => {
           setScanOpen(false)

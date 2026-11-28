@@ -115,6 +115,7 @@ export function TagScanner({
   onAdd,
   onLinked,
   onGoPay,
+  onRemove,
   mode = 'venda',
 }: {
   open: boolean
@@ -131,6 +132,8 @@ export function TagScanner({
   onLinked: (code: string, productId: number, color: string | null) => void
   /** Botão final: "Ir para o pagamento" (venda) ou "Terminar" (estoque). */
   onGoPay: () => void
+  /** "Corrigir": desfaz o que a leitura fez (tira da cesta, ou tira o +1 do estoque). */
+  onRemove?: (product: Product, color: string | null, opts: { stockAdd: boolean }) => void | Promise<void>
   /** 'estoque' = em Produtos: ligar etiquetas e, se quiser, somar no estoque. */
   mode?: 'venda' | 'estoque'
 }) {
@@ -392,6 +395,30 @@ export function TagScanner({
     setStep('scanning')
   }
 
+  /**
+   * "Não é essa peça? Corrigir": desfaz o que entrou (cesta ou +1 no estoque) e abre a
+   * escolha, começando pelos outros tamanhos do mesmo modelo. Ao confirmar a peça certa,
+   * o código passa a ser dela (a ligação errada é trocada).
+   */
+  async function correct() {
+    if (!added) return
+    const wrong = added.product
+    await onRemove?.(wrong, added.color, { stockAdd })
+    const same = products
+      .filter((p) =>
+        wrong.sku && p.sku ? p.sku.trim().toUpperCase() === wrong.sku.trim().toUpperCase() : modelKey(p.name) === modelKey(wrong.name)
+      )
+      .sort((a, b) => sizeOrder(a.size) - sizeOrder(b.size))
+    setMatches(
+      same.map((p) => ({ product: p, color: colorsOf(p)[0] || null, score: 0, refOk: true, sizeOk: false, colorOk: false }))
+    )
+    setTag(null)
+    setPick(null)
+    setAdded(null)
+    setSearch('')
+    setStep('alts')
+  }
+
   async function confirmPick() {
     if (!pick) return
     setSaving(true)
@@ -621,6 +648,15 @@ export function TagScanner({
                 {txt.finish}
               </button>
             </div>
+            {code && (
+              <button
+                type="button"
+                onClick={correct}
+                className="h-10 text-sm font-bold text-destructive hover:underline cursor-pointer"
+              >
+                Não é essa peça? Corrigir
+              </button>
+            )}
           </div>
         )}
 

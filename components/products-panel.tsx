@@ -488,6 +488,17 @@ export function ProductsPanel({
         barcodes={barcodeMap}
         cartCount={scanCount}
         onAdd={onScanned}
+        onRemove={async (p, _color, opts) => {
+          // "Corrigir": tira o +1 que entrou na peça errada
+          if (opts.stockAdd) {
+            try {
+              await adjustStock(p.id, -1)
+            } catch {
+              toast.error(`Não consegui tirar 1 de ${p.name} ${p.size}. Ajuste à mão.`)
+            }
+          }
+          setScanCount((n) => Math.max(0, n - 1))
+        }}
         onLinked={(code, productId, color) => setBarcodeMap((m) => ({ ...m, [code]: { productId, color } }))}
         onGoPay={() => {
           setScanOpen(false)
