@@ -15,6 +15,7 @@ import {
   EyeOff,
   QrCode,
   ChevronRight,
+  PiggyBank,
 } from 'lucide-react'
 import { authClient } from '@/lib/auth-client'
 import { StockList } from '@/components/stock-list'
@@ -301,21 +302,14 @@ export function Dashboard({
     period === 'dia' ? summary.countSales : period === 'mes' ? monthSummary.countSales : allTimeSummary.countSales
   const periodItems =
     period === 'dia' ? summary.itemsSold : period === 'mes' ? monthSummary.itemsSold : allTimeSummary.itemsSold
-  // No Geral, a reposição de estoque acumulada (inclusive peças ainda não vendidas) deixaria o
-  // "lucro" negativo e enganoso, então mostramos o lucro bruto: vendas − custo das peças vendidas.
-  const periodProfit =
-    period === 'dia'
-      ? summary.netProfit
-      : period === 'mes'
-        ? monthSummary.netProfit
-        : allTimeSummary.totalSales - allTimeSummary.costOfSold
+  const periodData = period === 'dia' ? summary : period === 'mes' ? monthSummary : allTimeSummary
+  // Lucro bruto: vendas − custo das peças vendidas.
+  const periodGross = periodData.totalSales - periodData.costOfSold
+  // Lucro líquido: vendas − custo das peças vendidas − reposição de estoque do período
+  // (pode ficar negativo quando se compra mais estoque do que se vende).
+  const periodNet = periodData.netProfit
   const salesLabel =
     period === 'dia' ? 'Vendas do dia' : period === 'mes' ? 'Vendas do mês' : 'Vendas (todo o tempo)'
-  const profitLabel = period === 'geral' ? 'Lucro bruto' : 'Lucro líquido'
-  const profitSub =
-    period === 'geral'
-      ? 'Vendas − custo das peças vendidas'
-      : `Vendas − custos (${period === 'dia' ? 'dia' : 'mês'})`
 
   return (
     <div className="min-h-svh bg-background lg:grid lg:grid-cols-[15rem_1fr]">
@@ -427,7 +421,7 @@ export function Dashboard({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
               <div className="rounded-2xl border border-primary/15 bg-primary/5 p-4">
                 <div className="flex items-center gap-1.5">
                   <TrendingUp className="h-4 w-4 text-primary" />
@@ -447,13 +441,32 @@ export function Dashboard({
                 <div className="flex items-center gap-1.5">
                   <DollarSign className="h-4 w-4 text-emerald-500" />
                   <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                    {profitLabel}
+                    Lucro bruto
                   </span>
                 </div>
                 <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums whitespace-nowrap text-emerald-600 dark:text-emerald-400">
-                  {mask(periodProfit)}
+                  {mask(periodGross)}
                 </p>
-                <p className="text-[11px] font-medium text-muted-foreground">{profitSub}</p>
+                <p className="text-[11px] font-medium text-muted-foreground">Vendas − custo das peças vendidas</p>
+              </div>
+
+              <div className="rounded-2xl border border-brand-purple/15 bg-brand-purple/5 p-4">
+                <div className="flex items-center gap-1.5">
+                  <PiggyBank className="h-4 w-4 text-brand-purple" />
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-brand-purple">
+                    Lucro líquido
+                  </span>
+                </div>
+                <p
+                  className={`mt-1 font-heading text-2xl font-extrabold tabular-nums whitespace-nowrap ${
+                    periodNet < 0 ? 'text-destructive' : 'text-brand-purple'
+                  }`}
+                >
+                  {mask(periodNet)}
+                </p>
+                <p className="text-[11px] font-medium text-muted-foreground">
+                  Lucro bruto − reposição de estoque
+                </p>
               </div>
 
               <div className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4">
