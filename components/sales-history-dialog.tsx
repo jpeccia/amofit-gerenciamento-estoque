@@ -1,7 +1,10 @@
 'use client'
 
 import { useState, useMemo, useEffect, useTransition } from 'react'
-import { Search, RotateCcw, Download, Pencil, FileText, Share2 } from 'lucide-react'
+import { Search, RotateCcw, Download, Pencil, FileText, Share2, Receipt } from 'lucide-react'
+import { ReceivePaymentDialog, type ReceiveTarget } from '@/components/receive-payment-dialog'
+import { ReceiptShareDialog } from '@/components/receipt-share-dialog'
+import type { ReceiptData } from '@/components/receipt-generator'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -137,31 +140,37 @@ export function SalesHistoryDialog({
     return filteredSales.slice(start, start + itemsPerPage)
   }, [filteredSales, currentPage])
 
+  // Janela do app para receber fiado (antes era a caixinha do navegador)
+  const [receiveTarget, setReceiveTarget] = useState<ReceiveTarget | null>(null)
+  // Comprovante de uma venda já registrada
+  const [receiptData, setReceiptData] = useState<ReceiptData | null>(null)
+
   function handleReceive(id: number, name: string, total: number, amountPaid: number) {
-    const remaining = total - amountPaid
-    const input = window.prompt(
-      `Registrar recebimento de ${name || 'Cliente'}:\n\n` +
-      `Valor total: ${formatBRL(total)}\n` +
-      `Já amortizado: ${formatBRL(amountPaid)}\n` +
-      `Restante: ${formatBRL(remaining)}\n\n` +
-      `Digite o valor pago agora:`,
-      remaining.toFixed(2)
-    )
+    setReceiveTarget({ id, name, total, amountPaid })
+  }
 
-    if (input === null) return
-
-    const receivedAmt = Number(input.replace(',', '.'))
-    if (Number.isNaN(receivedAmt) || receivedAmt <= 0) {
-      return toast.error('Valor informado inválido')
-    }
-
-    startTransition(async () => {
-      try {
-        await onMarkSaleAsPaid(id, receivedAmt)
-        toast.success(`Recebimento registrado!`)
-      } catch {
-        toast.error('Erro ao marcar venda como paga')
-      }
+  /** Monta o comprovante a partir da venda gravada (valores já com desconto, se houve). */
+  function openReceipt(m: Movement & { items?: Movement[] }) {
+    const rows = m.items && m.items.length > 0 ? m.items : [m]
+    const total = rows.reduce((s, r) => s + Number(r.total), 0)
+    setReceiptData({
+      date: new Date(m.createdAt),
+      customerName: m.customerName || undefined,
+      items: rows.map((r) => ({
+        name: r.productName,
+        size: r.size,
+        color: r.color || undefined,
+        qty: r.quantity,
+        unitPrice: Number(r.unitPrice),
+        lineTotal: Number(r.total),
+      })),
+      subtotal: total,
+      discount: 0,
+      total,
+      paymentMethod: m.paymentMethod,
+      installments: m.installments || 1,
+      pending: m.paymentStatus === 'pending',
+      amountPaid: rows.reduce((s, r) => s + Number(r.amountPaid || 0), 0),
     })
   }
 
@@ -424,6 +433,16 @@ export function SalesHistoryDialog({
                           <Button
                             size="icon"
                             variant="ghost"
+                            onClick={() => openReceipt(m as Movement & { items?: Movement[] })}
+                            className="h-7 w-7 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-lg shrink-0"
+                            aria-label="Comprovante"
+                            title="Enviar comprovante"
+                          >
+                            <Receipt className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
                             disabled={isPending}
                             onClick={() => onEditSale(m)}
                             className="h-7 w-7 text-muted-foreground hover:text-brand-purple hover:bg-brand-purple/10 rounded-lg shrink-0"
@@ -480,6 +499,21 @@ export function SalesHistoryDialog({
             </div>
           </div>
         )}
+
+        {/* Janelas abertas a partir desta (ficam dentro dela para não fechá-la) */}
+        <ReceivePaymentDialog
+          target={receiveTarget}
+          onOpenChange={(o) => {
+            if (!o) setReceiveTarget(null)
+          }}
+          onConfirm={onMarkSaleAsPaid}
+        />
+        <ReceiptShareDialog
+          data={receiptData}
+          onOpenChange={(o) => {
+            if (!o) setReceiptData(null)
+          }}
+        />
       </DialogContent>
     </Dialog>
   )

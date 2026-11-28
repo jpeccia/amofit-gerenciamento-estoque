@@ -9,7 +9,14 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Card } from '@/components/ui/card'
 
-export function AuthForm({ mode }: { mode: 'sign-in' | 'sign-up' }) {
+export function AuthForm({
+  mode,
+  allowSignUp = false,
+}: {
+  mode: 'sign-in' | 'sign-up'
+  /** Mostra o link "Cadastre-se" no login só quando o cadastro está aberto. */
+  allowSignUp?: boolean
+}) {
   const router = useRouter()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -117,15 +124,17 @@ export function AuthForm({ mode }: { mode: 'sign-in' | 'sign-up' }) {
             </Button>
           </form>
 
-          <p className="text-sm text-muted-foreground text-center mt-6">
-            {isSignUp ? 'Já tem uma conta? ' : 'Ainda não tem conta? '}
-            <Link
-              href={isSignUp ? '/sign-in' : '/sign-up'}
-              className="text-primary font-medium underline-offset-4 hover:underline"
-            >
-              {isSignUp ? 'Entrar' : 'Cadastre-se'}
-            </Link>
-          </p>
+          {(isSignUp || allowSignUp) && (
+            <p className="text-sm text-muted-foreground text-center mt-6">
+              {isSignUp ? 'Já tem uma conta? ' : 'Ainda não tem conta? '}
+              <Link
+                href={isSignUp ? '/sign-in' : '/sign-up'}
+                className="text-primary font-medium underline-offset-4 hover:underline"
+              >
+                {isSignUp ? 'Entrar' : 'Cadastre-se'}
+              </Link>
+            </p>
+          )}
         </Card>
       </div>
     </main>

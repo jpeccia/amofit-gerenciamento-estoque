@@ -9,8 +9,10 @@ export interface ReceiptItem {
   size?: string
   color?: string
   qty: number
-  /** Preço de tabela por unidade (antes do desconto). */
+  /** Preço por unidade (de tabela, numa venda nova; o cobrado, numa venda antiga). */
   unitPrice: number
+  /** Total gravado da linha (vendas antigas). Quando ausente, usa unitPrice × qty. */
+  lineTotal?: number
 }
 
 export interface ReceiptData {
@@ -24,6 +26,8 @@ export interface ReceiptData {
   installments: number
   /** Venda fiada (pagamento pendente). */
   pending: boolean
+  /** Quanto do fiado já foi pago (para mostrar o que falta). */
+  amountPaid?: number
   /** Dinheiro: valor recebido e troco, quando informados. */
   cashReceived?: number | null
   change?: number | null
@@ -157,7 +161,7 @@ function layout(doc: jsPDF, data: ReceiptData, logo: { dataUrl: string; ratio: n
 
   // Itens
   for (const item of data.items) {
-    const lineTotal = item.unitPrice * item.qty
+    const lineTotal = item.lineTotal ?? item.unitPrice * item.qty
     font('bold', 8.5, DARK)
     const priceText = brl(lineTotal)
     const priceWidth = doc.getTextWidth(priceText) + 2
@@ -201,8 +205,14 @@ function layout(doc: jsPDF, data: ReceiptData, logo: { dataUrl: string; ratio: n
     font('bold', 8.5, [180, 90, 0])
     text('Compra fiada', center, { align: 'center' })
     y += 4
+    const paid = Math.max(0, data.amountPaid || 0)
+    if (paid > 0) {
+      font('normal', 7.5, GRAY)
+      text(`Já pago: ${brl(paid)}`, center, { align: 'center' })
+      y += 3.8
+    }
     font('normal', 8, DARK)
-    text(`Valor em aberto: ${brl(data.total)}`, center, { align: 'center' })
+    text(`Valor em aberto: ${brl(Math.max(0, data.total - paid))}`, center, { align: 'center' })
     y += 4
     const pix = getStorePixConfig()
     if (pix.key) {

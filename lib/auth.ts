@@ -1,6 +1,13 @@
 import { betterAuth } from 'better-auth'
 import { pool } from '@/lib/db'
 
+/**
+ * Cadastro público fechado por padrão (loja física: só contas já criadas entram).
+ * Para criar a conta de alguém da equipe, defina ALLOW_SIGNUP=true nas variáveis de
+ * ambiente (Vercel), crie a conta em /sign-up e depois remova a variável.
+ */
+export const signUpAllowed = process.env.ALLOW_SIGNUP === 'true'
+
 export const auth = betterAuth({
   database: pool,
   baseURL:
@@ -13,6 +20,7 @@ export const auth = betterAuth({
   emailAndPassword: {
     enabled: true,
     autoSignIn: true,
+    disableSignUp: !signUpAllowed,
   },
   trustedOrigins: [
     ...(process.env.V0_RUNTIME_URL ? [process.env.V0_RUNTIME_URL] : []),
