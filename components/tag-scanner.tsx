@@ -48,6 +48,25 @@ function getOcr(): Promise<OcrWorker> {
   return ocrWorkerPromise
 }
 
+/** Câmera escolhida neste aparelho (guardada só no navegador dele). */
+const CAMERA_KEY = 'amofit_scan_camera'
+function readSavedCamera(): { id: string; label: string } | null {
+  try {
+    const raw = localStorage.getItem(CAMERA_KEY)
+    return raw ? (JSON.parse(raw) as { id: string; label: string }) : null
+  } catch {
+    return null
+  }
+}
+function writeSavedCamera(id: string, label: string) {
+  try {
+    if (id) localStorage.setItem(CAMERA_KEY, JSON.stringify({ id, label }))
+    else localStorage.removeItem(CAMERA_KEY)
+  } catch {
+    // navegador sem armazenamento: só não lembra
+  }
+}
+
 const colorsOf = (p: { colors?: string | null }) => (p.colors ? p.colors.split(',').map((c) => c.trim()).filter(Boolean) : [])
 
 /**
@@ -105,19 +124,48 @@ export function TagScanner({
     async (deviceId?: string) => {
       stopCamera()
       setCamError(null)
+      const openStream = (video: MediaTrackConstraints) => navigator.mediaDevices.getUserMedia({ video, audio: false })
+      const fallback: MediaTrackConstraints = { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } }
       try {
         if (!navigator.mediaDevices?.getUserMedia) throw new Error('sem câmera')
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
-          audio: false,
-        })
+        let stream: MediaStream
+        let usedSaved = false
+        if (deviceId) {
+          try {
+            stream = await openStream({ deviceId: { exact: deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } })
+            usedSaved = true
+          } catch {
+            // A câmera lembrada não está ligada agora (ex.: celular desconectado): usa a normal
+            stream = await openStream(fallback)
+          }
+        } else {
+          stream = await openStream(fallback)
+        }
         streamRef.current = stream
         if (videoRef.current) {
           videoRef.current.srcObject = stream
           await videoRef.current.play().catch(() => {})
         }
-        const devices = await navigator.mediaDevices.enumerateDevices()
-        setCameras(devices.filter((d) => d.kind === 'videoinput'))
+        const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput')
+        setCameras(devices)
+        if (deviceId && !usedSaved) {
+          // O id pode mudar; tenta achar a mesma câmera pelo nome e abre ela
+          const saved = readSavedCamera()
+          const same = saved?.label ? devices.find((d) => d.label === saved.label) : undefined
+          if (same && same.deviceId !== deviceId) {
+            writeSavedCamera(same.deviceId, same.label)
+            setCameraId(same.deviceId)
+            stream.getTracks().forEach((t) => t.stop())
+            const again = await openStream({ deviceId: { exact: same.deviceId }, width: { ideal: 1280 }, height: { ideal: 720 } })
+            streamRef.current = again
+            if (videoRef.current) {
+              videoRef.current.srcObject = again
+              await videoRef.current.play().catch(() => {})
+            }
+          } else {
+            setCameraId('')
+          }
+        }
       } catch {
         setCamError('Não foi possível abrir a câmera. Libere o acesso no navegador ou digite o número da etiqueta abaixo.')
       }
@@ -131,7 +179,10 @@ export function TagScanner({
       return
     }
     setStep('scanning')
-    startCamera(cameraId || undefined)
+    // Abre direto a câmera escolhida da última vez neste aparelho (ex.: celular como webcam)
+    const saved = readSavedCamera()
+    setCameraId(saved?.id || '')
+    startCamera(saved?.id || undefined)
     return () => stopCamera()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open])
@@ -320,14 +371,17 @@ export function TagScanner({
           <select
             value={cameraId}
             onChange={(e) => {
-              setCameraId(e.target.value)
-              startCamera(e.target.value || undefined)
+              const id = e.target.value
+              setCameraId(id)
+              // Lembra a escolha neste aparelho: na próxima leitura já abre nela
+              writeSavedCamera(id, cameras.find((c) => c.deviceId === id)?.label || '')
+              startCamera(id || undefined)
             }}
             aria-label="Escolher câmera"
             className="h-9 max-w-36 rounded-lg bg-white/15 px-2 text-xs text-white"
           >
             <option value="" className="text-black">
-              Câmera de trás
+              Câmera padrão
             </option>
             {cameras.map((c, i) => (
               <option key={c.deviceId} value={c.deviceId} className="text-black">
