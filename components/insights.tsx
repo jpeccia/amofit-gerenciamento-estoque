@@ -438,50 +438,50 @@ export function Insights({
               </Button>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
-                <span className="font-semibold text-muted-foreground">Total Faturado</span>
-                <span className="font-heading font-extrabold text-foreground">{formatBRL(executiveMetrics.totalRev)}</span>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Total Faturado</span>
+                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight break-words">{formatBRL(executiveMetrics.totalRev)}</span>
               </div>
-              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
-                <span className="font-semibold text-muted-foreground">Total Recebido no Caixa</span>
-                <span className="font-heading font-extrabold text-emerald-600 dark:text-emerald-400">{formatBRL(executiveMetrics.totalRec)}</span>
+              <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Recebido no Caixa</span>
+                <span className="font-heading text-base font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums leading-tight break-words">{formatBRL(executiveMetrics.totalRec)}</span>
               </div>
-              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
-                <span className="font-semibold text-muted-foreground">Total Pendente (Fiados a Receber)</span>
-                <span className="font-heading font-extrabold text-amber-600 dark:text-amber-400">{formatBRL(executiveMetrics.totalPend)}</span>
+              <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Pendente (Fiados)</span>
+                <span className="font-heading text-base font-extrabold text-amber-600 dark:text-amber-400 tabular-nums leading-tight break-words">{formatBRL(executiveMetrics.totalPend)}</span>
               </div>
-              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
-                <span className="font-semibold text-muted-foreground">Quantidade Total de Vendas</span>
-                <span className="font-heading font-extrabold text-foreground">{salesOnly.length} transações</span>
+              <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Qtd. de Vendas</span>
+                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight">{salesOnly.length} <span className="text-xs font-semibold text-muted-foreground">transações</span></span>
               </div>
-              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
-                <span className="font-semibold text-muted-foreground">Total de Peças Vendidas</span>
-                <span className="font-heading font-extrabold text-foreground">{executiveMetrics.totalPiecesSold} unidades</span>
+              <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Peças Vendidas</span>
+                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight">{executiveMetrics.totalPiecesSold} <span className="text-xs font-semibold text-muted-foreground">un.</span></span>
               </div>
-              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
-                <span className="font-semibold text-muted-foreground">Ticket Médio por Venda</span>
-                <span className="font-heading font-extrabold text-foreground">{formatBRL(executiveMetrics.avgTicket)}</span>
+              <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Ticket Médio</span>
+                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight break-words">{formatBRL(executiveMetrics.avgTicket)}</span>
               </div>
-              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
-                <span className="font-semibold text-muted-foreground">Capital em Estoque (Preço de Venda)</span>
-                <span className="font-heading font-extrabold text-foreground">{formatBRL(executiveMetrics.totalStockVal)}</span>
+              <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Estoque (Venda)</span>
+                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight break-words">{formatBRL(executiveMetrics.totalStockVal)}</span>
               </div>
-              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
-                <span className="font-semibold text-muted-foreground">Capital Investido (Custo de Estoque)</span>
-                <span className="font-heading font-extrabold text-foreground">{formatBRL(executiveMetrics.totalStockCostVal)}</span>
+              <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Estoque (Custo)</span>
+                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight break-words">{formatBRL(executiveMetrics.totalStockCostVal)}</span>
               </div>
-              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
-                <span className="font-semibold text-muted-foreground">Total de Peças no Estoque</span>
-                <span className="font-heading font-extrabold text-foreground">{executiveMetrics.totalStockQty} peças em arara</span>
+              <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Peças no Estoque</span>
+                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight">{executiveMetrics.totalStockQty} <span className="text-xs font-semibold text-muted-foreground">peças</span></span>
               </div>
-              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50">
-                <span className="font-semibold text-muted-foreground">Taxa de Giro de Estoque</span>
-                <span className="font-heading font-extrabold text-primary">{sellThroughRate.toFixed(1)}%</span>
+              <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Giro de Estoque</span>
+                <span className="font-heading text-base font-extrabold text-primary tabular-nums leading-tight">{sellThroughRate.toFixed(1)}%</span>
               </div>
-              <div className="flex items-center justify-between p-2.5 rounded-xl bg-muted/40 border border-border/50 sm:col-span-2">
-                <span className="font-semibold text-muted-foreground">Clientes com Fiado Pendente</span>
-                <span className="font-heading font-extrabold text-amber-700 dark:text-amber-400">{executiveMetrics.uniquePendingCount} clientes com saldo aberto</span>
+              <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50 col-span-2">
+                <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Clientes com Fiado Pendente</span>
+                <span className="font-heading text-base font-extrabold text-amber-700 dark:text-amber-400 leading-tight">{executiveMetrics.uniquePendingCount} <span className="text-xs font-semibold text-muted-foreground">clientes com saldo aberto</span></span>
               </div>
             </div>
           </div>
@@ -495,48 +495,48 @@ export function Insights({
               <p className="text-xs text-muted-foreground mt-0.5">Destaques analíticos de vendas por produto, categoria, grade e canais (idêntico à Seção 2 do PDF).</p>
             </div>
 
-            <div className="space-y-2 text-xs">
-              <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/50">
-                <span className="font-bold text-foreground">Produto Campeão de Vendas</span>
-                <span className="font-heading font-bold text-primary">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="flex flex-col gap-0.5 p-3 rounded-xl bg-muted/30 border border-border/50">
+                <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Produto Campeão de Vendas</span>
+                <span className="font-heading text-sm font-extrabold text-primary break-words leading-snug">
                   {bestSeller ? `${bestSeller.name} (${bestSeller.quantity} un. vendidas)` : 'Sem vendas registradas'}
                 </span>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/50">
-                <span className="font-bold text-foreground">Categoria Líder em Receita</span>
-                <span className="font-heading font-bold text-emerald-600 dark:text-emerald-400">
+              <div className="flex flex-col gap-0.5 p-3 rounded-xl bg-muted/30 border border-border/50">
+                <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Categoria Líder em Receita</span>
+                <span className="font-heading text-sm font-extrabold text-emerald-600 dark:text-emerald-400 break-words leading-snug">
                   {topCategory ? `${topCategory.category} (${formatBRL(topCategory.revenue)} faturados)` : 'Sem vendas registradas'}
                 </span>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/50">
-                <span className="font-bold text-foreground">Tamanho Mais Procurado</span>
-                <span className="font-heading font-bold text-indigo-600 dark:text-indigo-400">
+              <div className="flex flex-col gap-0.5 p-3 rounded-xl bg-muted/30 border border-border/50">
+                <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Tamanho Mais Procurado</span>
+                <span className="font-heading text-sm font-extrabold text-indigo-600 dark:text-indigo-400 break-words leading-snug">
                   {topSize ? `Grade ${topSize.size} (${topSize.quantity} un. vendidas)` : 'Sem vendas registradas'}
                 </span>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/50">
-                <span className="font-bold text-foreground">Forma de Pagamento Preferida</span>
-                <span className="font-heading font-bold text-foreground">
+              <div className="flex flex-col gap-0.5 p-3 rounded-xl bg-muted/30 border border-border/50">
+                <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Forma de Pagamento Preferida</span>
+                <span className="font-heading text-sm font-extrabold text-foreground break-words leading-snug">
                   {executiveMetrics.topMethod
                     ? `${executiveMetrics.topMethod.method} (${formatBRL(executiveMetrics.topMethod.value)} - ${executiveMetrics.topMethod.percentage.toFixed(0)}%)`
                     : 'Sem pagamentos registrados'}
                 </span>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/50">
-                <span className="font-bold text-foreground">Giro de Estoque (Sell-Through)</span>
-                <span className="font-heading font-bold text-primary">
-                  {sellThroughRate.toFixed(1)}% do estoque total comercializado
+              <div className="flex flex-col gap-0.5 p-3 rounded-xl bg-muted/30 border border-border/50">
+                <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Giro de Estoque (Sell-Through)</span>
+                <span className="font-heading text-sm font-extrabold text-primary break-words leading-snug">
+                  {sellThroughRate.toFixed(1)}% do estoque comercializado
                 </span>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/50">
-                <span className="font-bold text-foreground">Taxa de Devolução / Retornos</span>
-                <span className="font-heading font-bold text-foreground">
-                  {returnRate.toFixed(1)}% ({returnsOnly.reduce((s, r) => s + r.quantity, 0)} devoluções registradas)
+              <div className="flex flex-col gap-0.5 p-3 rounded-xl bg-muted/30 border border-border/50">
+                <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Taxa de Devolução / Retornos</span>
+                <span className="font-heading text-sm font-extrabold text-foreground break-words leading-snug">
+                  {returnRate.toFixed(1)}% ({returnsOnly.reduce((s, r) => s + r.quantity, 0)} devoluções)
                 </span>
               </div>
-              <div className="flex items-center justify-between p-3 rounded-xl bg-muted/30 border border-border/50">
-                <span className="font-bold text-foreground">Itens Sem Giro (Estoque Parado)</span>
-                <span className="font-heading font-bold text-amber-600 dark:text-amber-400">
+              <div className="flex flex-col gap-0.5 p-3 rounded-xl bg-muted/30 border border-border/50 sm:col-span-2">
+                <span className="text-[11px] font-bold uppercase tracking-wide text-muted-foreground">Itens Sem Giro (Estoque Parado)</span>
+                <span className="font-heading text-sm font-extrabold text-amber-600 dark:text-amber-400 break-words leading-snug">
                   {executiveMetrics.deadStockCount > 0
                     ? `${executiveMetrics.deadStockCount} produtos parados sem nenhuma venda`
                     : 'Nenhum item parado'}
