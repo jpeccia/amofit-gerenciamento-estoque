@@ -364,7 +364,7 @@ export function CashRegisterDialog({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <div className="rounded-2xl bg-primary/5 border border-primary/20 p-4">
                 <span className="text-xs font-bold uppercase tracking-wider text-primary block">Vendas do Dia</span>
-                <span className="font-heading text-2xl font-extrabold text-foreground block mt-0.5">
+                <span className="font-heading text-lg sm:text-xl font-extrabold text-foreground block mt-0.5 tabular-nums leading-tight break-words">
                   {formatBRL(summary.totalSales)}
                 </span>
                 <div className="flex flex-wrap gap-1 mt-2 text-[10px] text-muted-foreground">
@@ -384,7 +384,7 @@ export function CashRegisterDialog({
                 <span className="text-xs font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400 block">
                   Compras / Custo
                 </span>
-                <span className="font-heading text-2xl font-extrabold text-amber-700 dark:text-amber-400 block mt-0.5">
+                <span className="font-heading text-lg sm:text-xl font-extrabold text-amber-700 dark:text-amber-400 block mt-0.5 tabular-nums leading-tight break-words">
                   {formatBRL(summary.totalPurchases)}
                 </span>
                 <div className="text-[11px] text-muted-foreground mt-2 space-y-0.5">
@@ -397,7 +397,7 @@ export function CashRegisterDialog({
                 <span className="text-xs font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 block">
                   Saldo Líquido
                 </span>
-                <span className="font-heading text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 block mt-0.5">
+                <span className="font-heading text-lg sm:text-xl font-extrabold text-emerald-600 dark:text-emerald-400 block mt-0.5 tabular-nums leading-tight break-words">
                   {formatBRL(summary.netProfit)}
                 </span>
                 <div className="text-[11px] text-muted-foreground mt-2">
