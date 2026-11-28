@@ -27,6 +27,7 @@ import { PixConfigDialog } from '@/components/pix-config-dialog'
 import { HomeSidebar, HomeBottomNav } from '@/components/home-nav'
 import { HomeMetaCard } from '@/components/home-meta-card'
 import { APP_ROUTES } from '@/components/app-shell'
+import type { SplitParts } from '@/lib/analytics'
 import { registerReturn, undoMovement, markSaleAsPaid } from '@/app/actions/sales'
 import { formatBRL, type Movement, type Product, type Summary } from '@/lib/constants'
 
@@ -63,6 +64,7 @@ export function Dashboard({
   movements,
   allSales,
   allReturns = [],
+  splits = {},
 }: {
   userName: string
   products: Product[]
@@ -72,6 +74,8 @@ export function Dashboard({
   movements: Movement[]
   allSales: Movement[]
   allReturns?: Movement[]
+  /** Partes das vendas com pagamento dividido (para os relatórios). */
+  splits?: SplitParts
 }) {
   const router = useRouter()
   const [returnOpen, setReturnOpen] = useState(false)
@@ -434,6 +438,7 @@ export function Dashboard({
             products={products}
             sales={allSales}
             returns={allReturns}
+            splits={splits}
             onOpenFiados={() => router.push(APP_ROUTES.fiados)}
             onOpenProducts={() => router.push(APP_ROUTES.estoque)}
           />

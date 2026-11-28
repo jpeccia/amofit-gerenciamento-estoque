@@ -3,7 +3,7 @@
 import { headers } from 'next/headers'
 import { revalidatePath } from 'next/cache'
 import { randomUUID } from 'crypto'
-import { and, eq, gte, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, isNull, sql } from 'drizzle-orm'
 import { auth } from '@/lib/auth'
 import { db, exchangeSchemaReady } from '@/lib/db'
 import { products, saleExchanges, sales, storeCredits } from '@/lib/db/schema'
@@ -38,6 +38,24 @@ export interface ExchangeResult {
     customerName: string | null
     credit: { id: number; code: string; amount: number; expiresAt: string | null; customerName: string } | null
   }
+}
+
+/** O que a troca guarda para poder ser desfeita (dentro de sale_exchanges.detail). */
+interface UndoSnapshot {
+  before: {
+    id: number
+    quantity: number
+    total: string
+    amountPaid: string
+    paymentStatus: string
+    paidAt: string | null
+    customerName: string | null
+  }[]
+  returns: { id: number; productId: number | null; quantity: number }[]
+  inserted: { id: number; productId: number; quantity: number }[]
+  after: { id: number; totalCents: number; paidCents: number }[]
+  cashDeltaCents: number
+  settle: ExchangeSettle | null
 }
 
 const MONEY: ExchangeSettle[] = ['Pix', 'Cartão', 'Dinheiro']
@@ -122,6 +140,19 @@ export async function registerExchange(input: ExchangeInput): Promise<ExchangeRe
         await tx.update(sales).set({ saleGroupId: groupId }).where(eq(sales.id, anchor.id))
       }
 
+      // "Foto" da venda antes da troca, para poder desfazer depois
+      const undoBefore = rows.map((r) => ({
+        id: r.id,
+        quantity: r.quantity,
+        total: r.total,
+        amountPaid: r.amountPaid,
+        paymentStatus: r.paymentStatus,
+        paidAt: r.paidAt ? r.paidAt.toISOString() : null,
+        customerName: r.customerName,
+      }))
+      const undoReturns: { id: number; productId: number | null; quantity: number }[] = []
+      const undoInserted: { id: number; productId: number; quantity: number }[] = []
+
       const wasPending = rows.some((r) => r.paymentStatus === 'pending')
       const oldPaidCents = rows.reduce((s, r) => s + cents(r.amountPaid), 0)
       const customer = (input.customerName?.trim() || anchor.customerName?.trim() || '') || null
@@ -159,7 +190,7 @@ export async function registerExchange(input: ExchangeInput): Promise<ExchangeRe
         for (const p of parts) {
           // Peça com defeito não volta para o estoque (e fica sem produto, para "desfazer" não mexer no estoque)
           const ok = p.condition !== 'defeito'
-          await tx.insert(sales).values({
+          const [ret] = await tx.insert(sales).values({
             userId,
             productId: ok ? row.productId : null,
             productName: row.productName,
@@ -174,7 +205,8 @@ export async function registerExchange(input: ExchangeInput): Promise<ExchangeRe
             customerName: customer,
             sku: row.sku,
             type: 'return',
-          })
+          }).returning({ id: sales.id })
+          undoReturns.push({ id: ret.id, productId: ok ? row.productId : null, quantity: p.quantity })
           if (ok && row.productId) {
             await tx
               .update(products)
@@ -237,6 +269,7 @@ export async function registerExchange(input: ExchangeInput): Promise<ExchangeRe
           })
           .returning()
         live.set(inserted.id, { totalCents: lineCents, quantity: item.quantity, row: inserted })
+        undoInserted.push({ id: inserted.id, productId: product.id, quantity: item.quantity })
         takenDetail.push({ name: product.name, size: product.size, color: item.color || null, quantity: item.quantity, value: lineCents / 100 })
       }
 
@@ -325,6 +358,18 @@ export async function registerExchange(input: ExchangeInput): Promise<ExchangeRe
         credit = { id: row.id, code, amount: refundCents / 100, expiresAt: expiresAt.toISOString(), customerName: customer }
       }
 
+      const cashDeltaCents =
+        chargeCents > 0 ? chargeCents : refundCents > 0 && settleUsed && MONEY.includes(settleUsed) ? -refundCents : 0
+
+      const undo: UndoSnapshot = {
+        before: undoBefore,
+        returns: undoReturns,
+        inserted: undoInserted,
+        after: liveList.map(([id, l], i) => ({ id, totalCents: l.totalCents, paidCents: shares[i] })),
+        cashDeltaCents,
+        settle: settleUsed,
+      }
+
       const [exchange] = await tx
         .insert(saleExchanges)
         .values({
@@ -336,14 +381,11 @@ export async function registerExchange(input: ExchangeInput): Promise<ExchangeRe
           difference: money(diffCents),
           settleMethod: settleUsed,
           creditId: credit?.id ?? null,
-          detail: JSON.stringify({ returned: returnedDetail, taken: takenDetail, wasPending }),
+          detail: JSON.stringify({ returned: returnedDetail, taken: takenDetail, wasPending, undo }),
           createdByName: userName,
         })
-        .returning()
+        .returning({ id: saleExchanges.id })
       if (credit) await tx.update(storeCredits).set({ exchangeId: exchange.id }).where(eq(storeCredits.id, credit.id))
-
-      const cashDeltaCents =
-        chargeCents > 0 ? chargeCents : refundCents > 0 && settleUsed && MONEY.includes(settleUsed) ? -refundCents : 0
 
       return {
         groupId,
@@ -392,5 +434,123 @@ export async function registerExchange(input: ExchangeInput): Promise<ExchangeRe
       )
     }
     return { success: false, error: MESSAGES[code] || 'Não foi possível registrar a troca. Nada foi alterado.' }
+  }
+}
+
+const UNDO_MESSAGES: Record<string, string> = {
+  NOT_FOUND: 'Troca não encontrada.',
+  ALREADY: 'Essa troca já foi desfeita.',
+  NOT_LAST: 'Só dá para desfazer a última troca desta venda.',
+  OLD: 'Essa troca foi feita antes de existir o "desfazer". Ajuste pela edição da venda.',
+  CHANGED: 'A venda mudou depois da troca (recebimento ou edição). Desfaça essas mudanças antes.',
+  CREDIT_USED: 'O vale-troca dessa troca já foi usado numa compra. Desfaça essa compra antes.',
+}
+
+/**
+ * Desfaz a última troca de uma venda: a venda volta a ser como era antes, as peças novas
+ * voltam para o estoque, as que tinham voltado saem de novo, o vale é cancelado e o
+ * dinheiro que entrou ou saiu do caixa é estornado. Só atualiza linhas (nada é apagado).
+ */
+export async function undoExchange(exchangeId: number): Promise<{ success: boolean; error?: string }> {
+  const session = await auth.api.getSession({ headers: await headers() })
+  if (!session?.user) return { success: false, error: 'Sessão expirada. Entre de novo.' }
+  const userId = session.user.id
+  if (!(await exchangeSchemaReady)) return { success: false, error: 'O desfazer ainda não está disponível. Tente em instantes.' }
+
+  try {
+    const out = await db.transaction(async (tx) => {
+      const [ex] = await tx
+        .select()
+        .from(saleExchanges)
+        .where(and(eq(saleExchanges.id, exchangeId), eq(saleExchanges.userId, userId)))
+        .for('update')
+      if (!ex) throw new Error('NOT_FOUND')
+      if (ex.undoneAt) throw new Error('ALREADY')
+
+      const [latest] = await tx
+        .select({ id: saleExchanges.id })
+        .from(saleExchanges)
+        .where(and(eq(saleExchanges.userId, userId), eq(saleExchanges.originSaleGroupId, ex.originSaleGroupId), isNull(saleExchanges.undoneAt)))
+        .orderBy(desc(saleExchanges.createdAt), desc(saleExchanges.id))
+        .limit(1)
+      if (!latest || latest.id !== ex.id) throw new Error('NOT_LAST')
+
+      let undo: UndoSnapshot | null = null
+      try {
+        undo = (JSON.parse(ex.detail) as { undo?: UndoSnapshot }).undo || null
+      } catch {
+        undo = null
+      }
+      if (!undo) throw new Error('OLD')
+
+      // A venda precisa estar exatamente como a troca deixou
+      for (const a of undo.after) {
+        const [row] = await tx.select().from(sales).where(and(eq(sales.id, a.id), eq(sales.userId, userId)))
+        if (!row || row.deletedAt || cents(row.total) !== a.totalCents || cents(row.amountPaid) !== a.paidCents) {
+          throw new Error('CHANGED')
+        }
+      }
+
+      // Vale: só cancela se ainda não foi usado
+      if (ex.creditId) {
+        const [credit] = await tx.select().from(storeCredits).where(eq(storeCredits.id, ex.creditId)).for('update')
+        if (credit && !credit.deletedAt) {
+          if (cents(credit.balance) < cents(credit.amount) || credit.status !== 'ativo') throw new Error('CREDIT_USED')
+          await tx.update(storeCredits).set({ status: 'cancelado', balance: '0.00' }).where(eq(storeCredits.id, credit.id))
+        }
+      }
+
+      const now = new Date()
+      // Peças novas: saem da venda e voltam para o estoque
+      for (const n of undo.inserted) {
+        await tx.update(sales).set({ deletedAt: now }).where(and(eq(sales.id, n.id), eq(sales.userId, userId)))
+        await tx
+          .update(products)
+          .set({ quantity: sql`${products.quantity} + ${n.quantity}` })
+          .where(and(eq(products.id, n.productId), eq(products.userId, userId)))
+      }
+      // Peças que tinham voltado: saem do estoque de novo (as com defeito não tinham entrado)
+      for (const r of undo.returns) {
+        await tx.update(sales).set({ deletedAt: now }).where(and(eq(sales.id, r.id), eq(sales.userId, userId)))
+        if (r.productId) {
+          await tx
+            .update(products)
+            .set({ quantity: sql`GREATEST(0, ${products.quantity} - ${r.quantity})` })
+            .where(and(eq(products.id, r.productId), eq(products.userId, userId)))
+        }
+      }
+      // A venda volta a ser como era
+      for (const b of undo.before) {
+        await tx
+          .update(sales)
+          .set({
+            quantity: b.quantity,
+            total: b.total,
+            amountPaid: b.amountPaid,
+            paymentStatus: b.paymentStatus,
+            paidAt: b.paidAt ? new Date(b.paidAt) : null,
+            customerName: b.customerName,
+            deletedAt: null,
+          })
+          .where(and(eq(sales.id, b.id), eq(sales.userId, userId)))
+      }
+
+      await tx.update(saleExchanges).set({ undoneAt: now }).where(eq(saleExchanges.id, ex.id))
+      return { groupId: ex.originSaleGroupId, cashDeltaCents: undo.cashDeltaCents, settle: undo.settle }
+    })
+
+    // Estorna no caixa o que a troca tinha feito entrar ou sair
+    if (out.cashDeltaCents !== 0 && out.settle) {
+      await recordPayment({ userId, amount: -out.cashDeltaCents / 100, method: out.settle, kind: 'troca', saleGroupId: out.groupId })
+    }
+
+    revalidatePath('/')
+    revalidatePath('/vendas')
+    revalidatePath('/produtos')
+    return { success: true }
+  } catch (err) {
+    const code = err instanceof Error ? err.message : ''
+    if (!UNDO_MESSAGES[code]) console.error('Falha ao desfazer a troca:', err)
+    return { success: false, error: UNDO_MESSAGES[code] || 'Não foi possível desfazer a troca. Nada foi alterado.' }
   }
 }

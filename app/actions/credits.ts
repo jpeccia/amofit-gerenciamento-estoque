@@ -67,7 +67,7 @@ export async function getExchanges(): Promise<ExchangeRecord[]> {
     const rows = await db
       .select()
       .from(saleExchanges)
-      .where(eq(saleExchanges.userId, userId))
+      .where(and(eq(saleExchanges.userId, userId), isNull(saleExchanges.undoneAt)))
       .orderBy(desc(saleExchanges.createdAt))
     return rows.map((r) => ({
       id: r.id,

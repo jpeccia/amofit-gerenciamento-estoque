@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import { ArrowLeft, Check, CheckCircle2, Clock, Minus, Plus, Repeat, Search, Share2, Ticket, Trash2 } from 'lucide-react'
@@ -8,6 +8,7 @@ import { formatBRL, type Movement, type Product } from '@/lib/constants'
 import { groupByModel, modelKey } from '@/lib/product-models'
 import { registerExchange, type ExchangeResult, type ExchangeSettle } from '@/app/actions/exchanges'
 import { APP_ROUTES } from '@/components/app-shell'
+import { creditFileName, creditMessage, downloadBlob, generateCreditPDF, shareReceipt } from '@/components/receipt-generator'
 
 const TZ = 'America/Sao_Paulo'
 const fmtDate = new Intl.DateTimeFormat('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric' })
@@ -70,6 +71,15 @@ export function ExchangeFlow({ saleRows, products }: { saleRows: Movement[]; pro
   const [valeDays, setValeDays] = useState(90)
   const [busy, setBusy] = useState(false)
   const [result, setResult] = useState<ExchangeResult['data'] | null>(null)
+  // PDF do vale já pronto antes do toque (o celular exige o arquivo na hora de compartilhar)
+  const [valeBlob, setValeBlob] = useState<Blob | null>(null)
+  useEffect(() => {
+    const c = result?.credit
+    if (!c) return
+    generateCreditPDF({ code: c.code, customerName: c.customerName, balance: c.amount, expiresAt: c.expiresAt, createdAt: new Date() })
+      .then(setValeBlob)
+      .catch(() => {})
+  }, [result])
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
   const picked = saleRows.filter((r) => picks[r.id])
@@ -176,16 +186,36 @@ export function ExchangeFlow({ saleRows, products }: { saleRows: Movement[]; pro
     }
   }
 
-  function shareVale() {
-    if (!result?.credit) return
-    const c = result.credit
-    const name = c.customerName.trim().split(' ')[0]
-    const text =
-      `Olá, ${name}! 💜\n\nSeu *vale-troca* da *Amo Fit*:\n` +
-      `• Valor: *${formatBRL(c.amount)}*\n• Código: *${c.code}*\n` +
-      (c.expiresAt ? `• Válido até: ${fmtDate.format(new Date(c.expiresAt))}\n` : '') +
-      `\nÉ só falar o código ou o seu nome na próxima compra.`
-    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank')
+  const voucher = result?.credit
+    ? {
+        code: result.credit.code,
+        customerName: result.credit.customerName,
+        balance: result.credit.amount,
+        expiresAt: result.credit.expiresAt,
+        createdAt: new Date(),
+      }
+    : null
+
+  /** Envia o vale em PDF (no celular abre o compartilhar com o arquivo; senão baixa e abre o WhatsApp). */
+  async function shareVale() {
+    if (!voucher) return
+    try {
+      const blob = valeBlob || (await generateCreditPDF(voucher))
+      const r = await shareReceipt(blob, creditFileName(voucher.code), creditMessage(voucher))
+      if (r === 'fallback') toast.info('PDF do vale baixado. Anexe na conversa do WhatsApp que abriu.')
+    } catch {
+      toast.error('Não foi possível enviar o vale.')
+    }
+  }
+
+  async function downloadVale() {
+    if (!voucher) return
+    try {
+      const blob = valeBlob || (await generateCreditPDF(voucher))
+      downloadBlob(blob, creditFileName(voucher.code))
+    } catch {
+      toast.error('Não foi possível gerar o PDF do vale.')
+    }
   }
 
   const toneClass =
@@ -666,7 +696,14 @@ export function ExchangeFlow({ saleRows, products }: { saleRows: Movement[]; pro
               className="flex h-12 items-center justify-center gap-2 rounded-xl bg-emerald-600 font-bold text-white cursor-pointer"
             >
               <Share2 className="h-4 w-4" />
-              Enviar vale no WhatsApp
+              Enviar vale (PDF)
+            </button>
+            <button
+              type="button"
+              onClick={downloadVale}
+              className="h-12 rounded-xl border border-border bg-card font-bold cursor-pointer"
+            >
+              Baixar PDF do vale
             </button>
             <button
               type="button"

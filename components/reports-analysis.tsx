@@ -25,6 +25,7 @@ import {
   buildBuckets,
   topProducts,
   paymentBreakdown,
+  type SplitParts,
   openFiados,
   toInputDate,
   type PeriodKey,
@@ -63,6 +64,7 @@ export function ReportsAnalysis({
   products,
   sales,
   returns = [],
+  splits = {},
   onOpenFiados,
   onOpenProducts,
 }: {
@@ -71,6 +73,8 @@ export function ReportsAnalysis({
   sales: Movement[]
   /** All returns (type 'return'), all time. */
   returns?: Movement[]
+  /** Parts of split payments ("Pix + Dinheiro"), by sale group. */
+  splits?: SplitParts
   onOpenFiados?: () => void
   onOpenProducts?: () => void
 }) {
@@ -100,7 +104,7 @@ export function ReportsAnalysis({
   const prevKpis = useMemo(() => computeKpis(prevSales, costByProduct), [prevSales, costByProduct])
   const buckets = useMemo(() => buildBuckets(spec, curSales, prevSales, now), [spec, curSales, prevSales, now])
   const top = useMemo(() => topProducts(curSales, 5), [curSales])
-  const payments = useMemo(() => paymentBreakdown(curSales), [curSales])
+  const payments = useMemo(() => paymentBreakdown(curSales, splits), [curSales, splits])
   const fiados = useMemo(() => openFiados(sales), [sales])
 
   function delta(cur: number, prev: number): number | null {

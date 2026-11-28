@@ -21,10 +21,11 @@ import { formatBRL, type Movement, type Product } from '@/lib/constants'
 import { PERIOD_OPTIONS, resolvePeriod, filterByRange, openFiados, type PeriodKey } from '@/lib/analytics'
 import { formatWhatsAppDebtReminder } from '@/lib/pix-config'
 import { markSaleAsPaid, undoMovement, updateSale } from '@/app/actions/sales'
+import { undoExchange } from '@/app/actions/exchanges'
 import { generateFullCSV, generateReportPDF, generateFiadosPDF } from '@/components/report-generator'
 import { ReceivePaymentDialog, type ReceiveTarget } from '@/components/receive-payment-dialog'
 import { ReceiptShareDialog } from '@/components/receipt-share-dialog'
-import type { ReceiptData } from '@/components/receipt-generator'
+import { creditFileName, downloadBlob, generateCreditPDF, type ReceiptData } from '@/components/receipt-generator'
 import { EditSaleDialog, type EditSaleMovement } from '@/components/edit-sale-dialog'
 import { APP_ROUTES } from '@/components/app-shell'
 import type { ExchangeRecord, StoreCredit } from '@/app/actions/credits'
@@ -133,6 +134,7 @@ export function SalesPanel({
   const [limit, setLimit] = useState(PAGE_SIZE)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [confirmUndo, setConfirmUndo] = useState<string | null>(null)
+  const [confirmUndoExchange, setConfirmUndoExchange] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [openClient, setOpenClient] = useState<string | null>(null)
   // As datas do período usam o relógio do aparelho; espera montar para não divergir do servidor (UTC)
@@ -309,6 +311,24 @@ export function SalesPanel({
     }
   }
 
+  async function handleUndoExchange(exchangeId: number) {
+    setBusy(true)
+    try {
+      const res = await undoExchange(exchangeId)
+      if (!res.success) {
+        toast.error(res.error || 'Não foi possível desfazer a troca.')
+        return
+      }
+      toast.success('Troca desfeita. A venda voltou a ser como era.')
+      setConfirmUndoExchange(null)
+      router.refresh()
+    } catch {
+      toast.error('Não foi possível desfazer a troca.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function handleUpdateSale(saleId: number, input: Parameters<typeof updateSale>[1]) {
     const res = await updateSale(saleId, input)
     if (res && !res.success && res.error) throw new Error(res.error.message)
@@ -400,10 +420,44 @@ export function SalesPanel({
         )}
 
         {(exchangesByGroup.get(g.key) || []).length > 0 && (
-          <p className="flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 text-[11px] font-bold text-brand-purple">
-            <Repeat className="h-3.5 w-3.5" />
-            Teve troca em {(exchangesByGroup.get(g.key) || []).map((e) => fmtDate.format(new Date(e.createdAt))).join(', ')}
-          </p>
+          <div className="flex flex-col gap-2 rounded-lg bg-accent px-2.5 py-2">
+            <p className="flex items-center gap-1.5 text-[11px] font-bold text-brand-purple">
+              <Repeat className="h-3.5 w-3.5" />
+              Teve troca em {(exchangesByGroup.get(g.key) || []).map((e) => fmtDate.format(new Date(e.createdAt))).join(', ')}
+            </p>
+            {confirmUndoExchange === g.key ? (
+              <div className="flex flex-col gap-1.5">
+                <p className="text-[11px] font-semibold text-foreground/80">
+                  Desfazer a última troca? A venda volta a ser como era, o estoque e o caixa são acertados e o vale (se houve) é cancelado.
+                </p>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmUndoExchange(null)}
+                    className="h-8 flex-1 rounded-lg border border-border bg-card text-xs font-bold cursor-pointer"
+                  >
+                    Manter
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => handleUndoExchange((exchangesByGroup.get(g.key) || [])[0].id)}
+                    className="h-8 flex-1 rounded-lg bg-destructive text-xs font-bold text-white cursor-pointer disabled:opacity-50"
+                  >
+                    {busy ? 'Desfazendo…' : 'Sim, desfazer a troca'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmUndoExchange(g.key)}
+                className="self-start text-[11px] font-bold text-destructive hover:underline cursor-pointer"
+              >
+                Desfazer a última troca
+              </button>
+            )}
+          </div>
         )}
 
         <button
@@ -779,7 +833,29 @@ export function SalesPanel({
                       </span>
                     </div>
                     {open && (
-                      <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-3 gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              const blob = await generateCreditPDF({
+                                code: c.code,
+                                customerName: c.customerName,
+                                balance: c.balance,
+                                amount: c.amount,
+                                expiresAt: c.expiresAt,
+                                createdAt: c.createdAt,
+                              })
+                              downloadBlob(blob, creditFileName(c.code))
+                            } catch {
+                              toast.error('Não foi possível gerar o PDF do vale.')
+                            }
+                          }}
+                          className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-border text-xs font-bold cursor-pointer hover:bg-muted/50"
+                        >
+                          <FileText className="h-3.5 w-3.5" />
+                          PDF
+                        </button>
                         <button
                           type="button"
                           onClick={() => shareCredit(c)}

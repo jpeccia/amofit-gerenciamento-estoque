@@ -28,8 +28,16 @@ export async function autoCloseStaleSession(userId: string): Promise<boolean> {
         .orderBy(desc(cashSessions.openedAt))
         .limit(1)
       if (!open) return false
-      const dayStart = startOfDayBR(open.openedAt)
-      if (dayStart.getTime() >= today.getTime()) return false // é o caixa de hoje: segue aberto
+      const openDay = startOfDayBR(open.openedAt)
+      if (openDay.getTime() >= today.getTime()) return false // é o caixa de hoje: segue aberto
+      // Se já houve um fechamento no mesmo dia (e o caixa reabriu), conta só depois dele
+      const [prev] = await tx
+        .select({ closedAt: cashClosures.closedAt })
+        .from(cashClosures)
+        .where(eq(cashClosures.userId, userId))
+        .orderBy(desc(cashClosures.closedAt))
+        .limit(1)
+      const dayStart = prev && prev.closedAt.getTime() > openDay.getTime() ? prev.closedAt : openDay
 
       // Cobre do dia da abertura até o fim de ontem (vendas de hoje ficam para o caixa de hoje)
       const dayEnd = today

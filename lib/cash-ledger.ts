@@ -8,7 +8,6 @@
 import { and, desc, eq, isNull, or, sql } from 'drizzle-orm'
 import { db, cashSchemaReady } from '@/lib/db'
 import { cashClosures, cashSessions, salePayments } from '@/lib/db/schema'
-import { startOfDayBR } from '@/lib/br-time'
 import { AUTO_OPENED_BY } from '@/lib/cash-math'
 import { autoCloseStaleSession } from '@/lib/cash-autoclose'
 
@@ -34,13 +33,13 @@ export async function ensureCashSessionOpen(userId: string): Promise<void> {
         .limit(1)
       if (open) return
       const [last] = await tx
-        .select({ countedCash: cashClosures.countedCash, expectedCash: cashClosures.expectedCash, closedAt: cashClosures.closedAt })
+        .select({ countedCash: cashClosures.countedCash, expectedCash: cashClosures.expectedCash })
         .from(cashClosures)
         .where(eq(cashClosures.userId, userId))
         .orderBy(desc(cashClosures.closedAt))
         .limit(1)
-      // O caixa de hoje já foi fechado: não reabre sozinho (a conta do dia já foi conferida)
-      if (last && last.closedAt.getTime() >= startOfDayBR().getTime()) return
+      // Mesmo que o caixa de hoje já tenha sido fechado, abre outro: a conta do caixa novo
+      // começa no fechamento anterior (ver getCashState), então nada é contado duas vezes
       // Fundo = o que foi contado no último fechamento (ou o que deveria ter, se fechou sozinho)
       const opening =
         last?.countedCash != null ? Number(last.countedCash) : last?.expectedCash != null ? Number(last.expectedCash) : 0

@@ -242,6 +242,8 @@ export const saleExchanges = pgTable('sale_exchanges', {
   detail: text('detail').notNull().default('{}'),
   createdByName: text('createdByName'),
   createdAt: timestamp('createdAt').notNull().defaultNow(),
+  /** Quando a troca foi desfeita (null = vale). */
+  undoneAt: timestamp('undoneAt'),
 }, (table) => [
   index('sale_exchanges_user_idx').on(table.userId),
   index('sale_exchanges_group_idx').on(table.originSaleGroupId),

@@ -85,9 +85,19 @@ export async function getCashState(): Promise<CashState> {
     await autoCloseStaleSession(user.id)
 
     const open = await findOpenSession(user.id)
-    const dayStart = open ? startOfDayBR(open.openedAt) : today
+    const lastClosure = await db
+      .select({ countedCash: cashClosures.countedCash, expectedCash: cashClosures.expectedCash, closedAt: cashClosures.closedAt })
+      .from(cashClosures)
+      .where(eq(cashClosures.userId, user.id))
+      .orderBy(desc(cashClosures.closedAt))
+      .limit(1)
+    // O caixa conta desde o início do dia da abertura; se o caixa já foi fechado nesse mesmo
+    // dia (e reabriu depois), conta só a partir desse fechamento, para não contar duas vezes
+    const baseDay = open ? startOfDayBR(open.openedAt) : today
+    const lastClosedAt = lastClosure[0]?.closedAt
+    const dayStart = lastClosedAt && lastClosedAt.getTime() > baseDay.getTime() ? lastClosedAt : baseDay
 
-    const [payments, dayFiados, movements, lastClosure] = await Promise.all([
+    const [payments, dayFiados, movements] = await Promise.all([
       db
         .select()
         .from(salePayments)
@@ -108,12 +118,6 @@ export async function getCashState(): Promise<CashState> {
       open
         ? db.select().from(cashMovements).where(eq(cashMovements.sessionId, open.id)).orderBy(cashMovements.createdAt)
         : Promise.resolve([]),
-      db
-        .select({ countedCash: cashClosures.countedCash, expectedCash: cashClosures.expectedCash })
-        .from(cashClosures)
-        .where(eq(cashClosures.userId, user.id))
-        .orderBy(desc(cashClosures.closedAt))
-        .limit(1),
     ])
 
     const received = { pix: 0, cartao: 0, dinheiro: 0, outros: 0, total: 0 }

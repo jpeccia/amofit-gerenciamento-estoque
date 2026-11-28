@@ -184,6 +184,7 @@ export const exchangeSchemaReady = pool
     );
     CREATE INDEX IF NOT EXISTS sale_exchanges_user_idx ON sale_exchanges ("userId");
     CREATE INDEX IF NOT EXISTS sale_exchanges_group_idx ON sale_exchanges ("originSaleGroupId");
+    ALTER TABLE sale_exchanges ADD COLUMN IF NOT EXISTS "undoneAt" TIMESTAMP;
   `)
   .then(() => true)
   .catch((err) => {

@@ -321,3 +321,104 @@ export async function shareReceipt(blob: Blob, fileName: string, message: string
   window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`, '_blank')
   return 'fallback'
 }
+
+// ---- Vale-troca ---------------------------------------------------------------
+
+export interface CreditVoucherData {
+  code: string
+  customerName: string
+  /** Saldo do vale (o que ela ainda pode usar). */
+  balance: number
+  /** Valor original, quando já usou parte. */
+  amount?: number
+  expiresAt: Date | string | null
+  createdAt?: Date | string
+}
+
+function fmtDay(d: Date | string): string {
+  return new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit', year: 'numeric' }).format(new Date(d))
+}
+
+/** Vale-troca em PDF (80 mm, mesmo estilo do comprovante), para mandar à cliente. */
+export async function generateCreditPDF(data: CreditVoucherData): Promise<Blob> {
+  const logo = await loadLogo()
+  const logoH = logo ? Math.min(28, 40 * logo.ratio) : 0
+  const doc = new jsPDF({ unit: 'mm', format: [PAGE_WIDTH, 112 + logoH] })
+  const center = PAGE_WIDTH / 2
+  let y = 6
+  if (logo) {
+    const w = logoH / logo.ratio
+    doc.addImage(logo.dataUrl, 'JPEG', center - w / 2, y, w, logoH)
+    y += logoH + 4
+  } else {
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(16)
+    doc.setTextColor(...PURPLE)
+    doc.text('AMÔFIT', center, y + 6, { align: 'center' })
+    y += 12
+  }
+
+  // Cartão do vale
+  doc.setFillColor(...PURPLE)
+  doc.roundedRect(MARGIN, y, CONTENT, 62, 4, 4, 'F')
+  doc.setTextColor(255, 255, 255)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(9)
+  doc.text('VALE-TROCA', center, y + 8, { align: 'center' })
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(9.5)
+  doc.text(titleCase(data.customerName), center, y + 16, { align: 'center' })
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(24)
+  doc.text(brl(data.balance), center, y + 29, { align: 'center' })
+  if (data.amount && data.amount > data.balance + 0.004) {
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7.5)
+    doc.text(`saldo de um vale de ${brl(data.amount)}`, center, y + 35, { align: 'center' })
+  }
+  doc.setDrawColor(200, 180, 235)
+  doc.setLineDashPattern([1, 1], 0)
+  doc.line(MARGIN + 5, y + 40, PAGE_WIDTH - MARGIN - 5, y + 40)
+  doc.setLineDashPattern([], 0)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(7.5)
+  doc.text('Código', MARGIN + 6, y + 47)
+  doc.text('Válido até', PAGE_WIDTH - MARGIN - 6, y + 47, { align: 'right' })
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(12)
+  doc.text(data.code, MARGIN + 6, y + 54)
+  doc.text(data.expiresAt ? fmtDay(data.expiresAt) : '-', PAGE_WIDTH - MARGIN - 6, y + 54, { align: 'right' })
+  y += 70
+
+  doc.setTextColor(...DARK)
+  doc.setFont('helvetica', 'normal')
+  doc.setFontSize(8)
+  const lines = doc.splitTextToSize('Apresente o código ou diga o seu nome na próxima compra. Pode usar o vale inteiro ou só uma parte; o que sobrar continua no vale.', CONTENT)
+  doc.text(lines, center, y, { align: 'center' })
+  y += lines.length * 3.6 + 3
+  if (data.createdAt) {
+    doc.setTextColor(...GRAY)
+    doc.setFontSize(7)
+    doc.text(`Emitido em ${fmtDay(data.createdAt)}`, center, y, { align: 'center' })
+    y += 4
+  }
+  doc.setTextColor(...PURPLE)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(7.5)
+  doc.text('— SE AME. SE MOVA. —', center, y + 2, { align: 'center' })
+  return doc.output('blob')
+}
+
+export function creditFileName(code: string): string {
+  return `vale-troca-amofit-${code}.pdf`
+}
+
+export function creditMessage(data: CreditVoucherData): string {
+  const first = data.customerName.trim().split(' ')[0]
+  const name = first ? `${first.charAt(0).toUpperCase()}${first.slice(1)}` : ''
+  return (
+    `Olá${name ? `, ${name}` : ''}! 💜 Segue o seu vale-troca da AMÔFIT: ${brl(data.balance)}, código ${data.code}` +
+    (data.expiresAt ? `, válido até ${fmtDay(data.expiresAt)}` : '') +
+    '. É só falar o código ou o seu nome na próxima compra.'
+  )
+}

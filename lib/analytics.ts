@@ -360,18 +360,37 @@ export interface PaymentShare {
   pct: number
 }
 
-export function paymentBreakdown(sales: Movement[]): PaymentShare[] {
+/** Partes de cada venda com pagamento dividido: saleGroupId → [{ forma, valor }]. */
+export type SplitParts = Record<string, { method: string; amount: number }[]>
+
+/**
+ * Quanto foi vendido em cada forma de pagamento. Venda dividida ("Pix + Dinheiro") é repartida
+ * pelo valor real de cada parte (quando conhecido) ou em partes iguais entre as formas.
+ */
+export function paymentBreakdown(sales: Movement[], splits: SplitParts = {}): PaymentShare[] {
   const map = new Map<string, number>([
     ['Pix', 0],
     ['Cartão', 0],
     ['Dinheiro', 0],
   ])
+  const add = (method: string, v: number) => map.set(method, (map.get(method) || 0) + v)
   let total = 0
   for (const s of sales) {
     if (s.type !== 'sale') continue
     const v = Number(s.total)
-    map.set(s.paymentMethod, (map.get(s.paymentMethod) || 0) + v)
     total += v
+    if (s.paymentMethod.includes(' + ')) {
+      const parts = (s.saleGroupId && splits[s.saleGroupId]) || []
+      const sum = parts.reduce((t, p) => t + p.amount, 0)
+      if (sum > 0) {
+        for (const p of parts) add(p.method, (v * p.amount) / sum)
+      } else {
+        const methods = s.paymentMethod.split(' + ').map((m) => m.trim()).filter(Boolean)
+        for (const m of methods) add(m, v / methods.length)
+      }
+    } else {
+      add(s.paymentMethod, v)
+    }
   }
   return Array.from(map.entries())
     .map(([method, value]) => ({ method, value, pct: total > 0 ? (value / total) * 100 : 0 }))

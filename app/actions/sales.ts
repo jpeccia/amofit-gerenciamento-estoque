@@ -2,7 +2,7 @@
 
 import { auth } from '@/lib/auth'
 import { db } from '@/lib/db'
-import { products, sales, cashClosures, storeCredits, storeCreditUses } from '@/lib/db/schema'
+import { products, sales, cashClosures, salePayments, storeCredits, storeCreditUses } from '@/lib/db/schema'
 import { and, desc, eq, gte, isNull, isNotNull, sql, inArray } from 'drizzle-orm'
 import { summarizeCustomers, type CustomerSummary } from '@/lib/customers'
 import { headers } from 'next/headers'
@@ -708,6 +708,40 @@ export async function getRecentMovements(limit = 8) {
   }
 }
 
+/** Partes das vendas com pagamento dividido ("Pix + Dinheiro"), para os relatórios. */
+export async function getSplitPayments(): Promise<Record<string, { method: string; amount: number }[]>> {
+  try {
+    const userId = await getUserId()
+    if (!(await cashSchemaReady)) return {}
+    const groups = await db
+      .selectDistinct({ saleGroupId: sales.saleGroupId })
+      .from(sales)
+      .where(and(eq(sales.userId, userId), isNull(sales.deletedAt), sql`${sales.paymentMethod} like '% + %'`))
+    const ids = groups.map((g) => g.saleGroupId).filter((g): g is string => !!g)
+    if (ids.length === 0) return {}
+    const rows = await db
+      .select({ saleGroupId: salePayments.saleGroupId, method: salePayments.method, amount: salePayments.amount })
+      .from(salePayments)
+      .where(
+        and(
+          eq(salePayments.userId, userId),
+          isNull(salePayments.deletedAt),
+          eq(salePayments.kind, 'venda'),
+          inArray(salePayments.saleGroupId, ids)
+        )
+      )
+    const out: Record<string, { method: string; amount: number }[]> = {}
+    for (const r of rows) {
+      if (!r.saleGroupId) continue
+      ;(out[r.saleGroupId] ||= []).push({ method: r.method, amount: Number(r.amount) })
+    }
+    return out
+  } catch (err) {
+    console.error('Falha ao carregar os pagamentos divididos:', err)
+    return {}
+  }
+}
+
 /** Clientes que já compraram (pelo nome nas vendas), para a busca de cliente na venda. */
 export async function getCustomers(): Promise<CustomerSummary[]> {
   try {
@@ -1029,180 +1063,6 @@ export async function getCashClosures(): Promise<CashClosure[]> {
     )
     return []
   }
-}
-
-/**
- * Closes the active daily cash register session, recording an immutable ledger snapshot
- * and stamping all active sales as closed.
- *
- * @param notes Optional notes or observations for this cash register closure.
- * @returns A promise resolving to success indicator and the newly created cash closure.
- */
-export async function closeCashRegister(notes?: string): Promise<{
-  success: boolean
-  data?: CashClosure
-  error?: {
-    error: string
-    message: string
-    statusCode: number
-  }
-}> {
-  let userId: string
-  try {
-    userId = await getUserId()
-  } catch (err) {
-    const traceId = Math.random().toString(36).substring(2, 15)
-    console.error(
-      JSON.stringify({
-        timestamp: new Date().toISOString(),
-        level: 'error',
-        service_name: 'sales-service',
-        message: 'Authentication failure in closeCashRegister',
-        trace_id: traceId,
-      })
-    )
-    return {
-      success: false,
-      error: {
-        error: 'Unauthorized',
-        message: 'AUTH_002',
-        statusCode: 401,
-      },
-    }
-  }
-
-  try {
-    const now = new Date()
-
-    const result = await db.transaction(async (tx) => {
-      const [unclosedSales, userProducts] = await Promise.all([
-        tx
-          .select()
-          .from(sales)
-          .where(
-            and(
-              eq(sales.userId, userId),
-              isNull(sales.deletedAt),
-              isNull(sales.cashClosedAt)
-            )
-          )
-          .orderBy(desc(sales.createdAt)),
-        tx
-          .select({
-            id: products.id,
-            costPrice: products.costPrice,
-          })
-          .from(products)
-          .where(eq(products.userId, userId)),
-      ])
-
-      const costMap = new Map<number, number>()
-      for (const p of userProducts) {
-        if (p.costPrice) {
-          costMap.set(p.id, Number(p.costPrice))
-        }
-      }
-
-      const metrics = computeMetricsFromMovements(unclosedSales, costMap)
-      const salesOnly = unclosedSales.filter((m) => m.type === 'sale')
-      const openingDate = unclosedSales.length > 0
-        ? new Date(unclosedSales[unclosedSales.length - 1].createdAt)
-        : now
-
-      const [inserted] = await tx
-        .insert(cashClosures)
-        .values({
-          userId,
-          closedAt: now,
-          openingDate,
-          closingDate: now,
-          totalSales: metrics.totalSales.toFixed(2),
-          totalPurchases: metrics.totalPurchases.toFixed(2),
-          netBalance: metrics.netProfit.toFixed(2),
-          totalCash: metrics.paymentBreakdown.Dinheiro.toFixed(2),
-          totalPix: metrics.paymentBreakdown.Pix.toFixed(2),
-          totalCard: metrics.paymentBreakdown['Cartão'].toFixed(2),
-          totalPending: metrics.totalPending.toFixed(2),
-          itemsSold: metrics.itemsSold,
-          salesCount: metrics.countSales,
-          salesSnapshot: JSON.stringify(salesOnly),
-          notes: notes?.trim() || null,
-        })
-        .returning()
-
-      if (unclosedSales.length > 0) {
-        await tx
-          .update(sales)
-          .set({
-            cashClosedAt: now,
-            cashClosureId: inserted.id,
-          })
-          .where(
-            and(
-              eq(sales.userId, userId),
-              isNull(sales.deletedAt),
-              isNull(sales.cashClosedAt)
-            )
-          )
-      }
-
-      return inserted
-    })
-
-    const traceId = Math.random().toString(36).substring(2, 15)
-    console.log(
-      JSON.stringify({
-        timestamp: new Date().toISOString(),
-        level: 'info',
-        service_name: 'sales-service',
-        message: 'Daily cash register closed and registered successfully',
-        trace_id: traceId,
-        closure_id: result.id,
-        sales_count: result.salesCount,
-      })
-    )
-
-    revalidatePath('/')
-    return { success: true, data: result }
-  } catch (err) {
-    const traceId = Math.random().toString(36).substring(2, 15)
-    console.error(
-      JSON.stringify({
-        timestamp: new Date().toISOString(),
-        level: 'error',
-        service_name: 'sales-service',
-        message: 'Failed to close daily cash register in transaction',
-        trace_id: traceId,
-        error: err instanceof Error ? err.message : String(err),
-      })
-    )
-
-    return {
-      success: false,
-      error: {
-        error: 'InternalServerError',
-        message: 'CASH_CLOSE_500',
-        statusCode: 500,
-      },
-    }
-  }
-}
-
-/**
- * Resets the daily cash register by recording a closure snapshot and resetting metrics.
- * Preserves backwards compatibility for existing invocation points.
- *
- * @returns A promise resolving to an object indicating success or failure.
- */
-export async function clearTodaySales(): Promise<{
-  success: boolean
-  error?: {
-    error: string
-    message: string
-    statusCode: number
-  }
-}> {
-  return await closeCashRegister('Fechamento de caixa diário')
 }
 
 /**
