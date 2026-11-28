@@ -32,6 +32,8 @@ import {
   type ReceiptData,
 } from '@/components/receipt-generator'
 import { APP_ROUTES } from '@/components/app-shell'
+import { CustomerPicker } from '@/components/customer-picker'
+import type { CustomerSummary } from '@/lib/customers'
 
 type Method = 'Pix' | 'Cartão' | 'Dinheiro' | 'Fiado'
 type PayLater = 'Pix' | 'Cartão' | 'Dinheiro'
@@ -63,11 +65,14 @@ const norm = (s: string) => s.trim().toLowerCase()
 export function SaleScreen({
   products,
   credits,
+  customers = [],
   initialCreditId = null,
 }: {
   products: Product[]
   /** Vales-troca da loja (só os ativos com saldo aparecem para usar). */
   credits: StoreCredit[]
+  /** Clientes que já compraram (para a busca de cliente). */
+  customers?: CustomerSummary[]
   initialCreditId?: number | null
 }) {
   const router = useRouter()
@@ -88,6 +93,13 @@ export function SaleScreen({
   const [cashInput, setCashInput] = useState('')
   const [creditId, setCreditId] = useState<number | null>(null)
   const [showCredit, setShowCredit] = useState(false)
+  // Pagamento dividido (ex.: Pix + Dinheiro). No modo "resto no fiado" as partes são a entrada.
+  const [split, setSplit] = useState(false)
+  const [parts, setParts] = useState<{ method: PayLater; amount: string }[]>([
+    { method: 'Pix', amount: '' },
+    { method: 'Dinheiro', amount: '' },
+  ])
+  const [fiadoRest, setFiadoRest] = useState(false)
 
   const [customOpen, setCustomOpen] = useState(false)
   const [customName, setCustomName] = useState('')
@@ -256,14 +268,42 @@ export function SaleScreen({
   const creditAmount = credit ? Math.min(credit.balance, afterDiscount) : 0
   const toPay = Math.max(0, Math.round((afterDiscount - creditAmount) * 100) / 100)
 
+  // Partes do pagamento dividido: sem fiado, a última parte é sempre "o resto"
+  const toPayCents = Math.round(toPay * 100)
+  const splitParts = useMemo(() => {
+    const typed = parts.map((p) => {
+      const v = parseMoneyBR(p.amount)
+      return { method: p.method, cents: Number.isFinite(v) && v > 0 ? Math.round(v * 100) : 0, auto: false }
+    })
+    if (!fiadoRest && typed.length > 0) {
+      const others = typed.slice(0, -1).reduce((s, p) => s + p.cents, 0)
+      typed[typed.length - 1] = { ...typed[typed.length - 1], cents: toPayCents - others, auto: true }
+    }
+    return typed
+  }, [parts, fiadoRest, toPayCents])
+  const splitSum = splitParts.reduce((s, p) => s + Math.max(0, p.cents), 0)
+  const splitValid = fiadoRest
+    ? splitSum <= toPayCents
+    : splitParts.every((p) => p.cents > 0) && splitParts.reduce((s, p) => s + p.cents, 0) === toPayCents
+  const splitMethods = Array.from(new Set(splitParts.filter((p) => p.cents > 0).map((p) => p.method)))
+  const useSplit = split && toPay > 0
+
+  // Quanto vai em dinheiro (para o troco): a venda toda, ou só a parte em dinheiro
+  const cashDue = useSplit
+    ? splitParts.filter((p) => p.method === 'Dinheiro').reduce((s, p) => s + Math.max(0, p.cents), 0) / 100
+    : method === 'Dinheiro'
+      ? toPay
+      : 0
+  const showCash = cashDue > 0
   const cashGiven = parseMoneyBR(cashInput)
-  const change = method === 'Dinheiro' && Number.isFinite(cashGiven) && cashGiven > 0 ? Math.round((cashGiven - toPay) * 100) / 100 : null
+  const change = showCash && Number.isFinite(cashGiven) && cashGiven > 0 ? Math.round((cashGiven - cashDue) * 100) / 100 : null
   const quickNotes = useMemo(() => {
-    const list = [50, 100, 200].filter((v) => v >= toPay)
-    const roundUp = Math.ceil(toPay / 10) * 10
-    if (roundUp > toPay && !list.includes(roundUp)) list.unshift(roundUp)
+    const list = [50, 100, 200].filter((v) => v >= cashDue)
+    const roundUp = Math.ceil(cashDue / 10) * 10
+    if (roundUp > cashDue && !list.includes(roundUp)) list.unshift(roundUp)
     return list.slice(0, 3)
-  }, [toPay])
+  }, [cashDue])
+  const showInstallments = useSplit ? splitMethods.includes('Cartão') : method === 'Cartão'
 
   const creditsForCustomer = useMemo(() => {
     const term = norm(customerName)
@@ -272,8 +312,14 @@ export function SaleScreen({
     return list
   }, [openCredits, customerName])
 
-  const isFiado = method === 'Fiado'
+  const isFiado = useSplit ? fiadoRest : method === 'Fiado'
   const fullyByCredit = credit !== null && toPay === 0
+
+  /** "Usar vale" a partir da cliente escolhida na busca. */
+  function pickCreditOf(id: number) {
+    setCreditId(id)
+    setShowCredit(true)
+  }
 
   // ---- Finalizar --------------------------------------------------------------
 
@@ -291,6 +337,12 @@ export function SaleScreen({
     setCashInput('')
     setCreditId(null)
     setShowCredit(false)
+    setSplit(false)
+    setFiadoRest(false)
+    setParts([
+      { method: 'Pix', amount: '' },
+      { method: 'Dinheiro', amount: '' },
+    ])
     setLastSale(null)
     setReceiptBlob(null)
     setTimeout(() => searchRef.current?.focus(), 50)
@@ -304,9 +356,13 @@ export function SaleScreen({
       return toast.error('No fiado, informe o nome da cliente.')
     }
     if (discountInvalid) return toast.error('Confira o desconto.')
+    if (useSplit && !splitValid) {
+      return toast.error(fiadoRest ? 'A entrada passou do total.' : 'As partes do pagamento precisam somar o total.')
+    }
 
-    const paymentMethod = fullyByCredit ? 'Vale-troca' : isFiado ? payLater : method
-    const realInstallments = method === 'Cartão' ? installments : 1
+    const paymentMethod = fullyByCredit ? 'Vale-troca' : isFiado ? payLater : useSplit ? splitParts[0].method : method
+    const realInstallments = showInstallments && !fullyByCredit ? installments : 1
+    const paidParts = useSplit && !fullyByCredit ? splitParts.filter((p) => p.cents > 0).map((p) => ({ method: p.method, amount: p.cents / 100 })) : []
     const receipt: ReceiptData = {
       date: new Date(),
       customerName: customerName.trim() || undefined,
@@ -314,10 +370,11 @@ export function SaleScreen({
       subtotal,
       discount,
       total: afterDiscount,
-      paymentMethod,
+      paymentMethod: paidParts.length > 0 && !isFiado ? splitMethods.join(' + ') : paymentMethod,
       installments: realInstallments,
       pending: isFiado && !fullyByCredit,
-      amountPaid: isFiado ? creditAmount : afterDiscount,
+      amountPaid: isFiado ? creditAmount + paidParts.reduce((s, p) => s + p.amount, 0) : afterDiscount,
+      payments: paidParts.length > 0 ? paidParts : null,
       cashReceived: change !== null && change >= 0 ? cashGiven : null,
       change: change !== null && change >= 0 ? change : null,
       storeCredit: credit && creditAmount > 0 ? { code: credit.code, amount: creditAmount } : null,
@@ -341,6 +398,7 @@ export function SaleScreen({
         customerName: customerName.trim() || undefined,
         discount: discount > 0 ? discount : undefined,
         storeCredit: credit && creditAmount > 0 ? { creditId: credit.id, amount: creditAmount } : undefined,
+        payments: paidParts.length > 0 ? paidParts : undefined,
       })
       if (!res.success) {
         const code = res.error?.message || ''
@@ -351,6 +409,8 @@ export function SaleScreen({
               ? 'Alguma peça não foi encontrada no estoque.'
               : code.startsWith('CREDIT_')
                 ? 'O vale-troca não tem saldo para isso (ou já foi usado). Escolha de novo.'
+                : code === 'PAYMENTS_MISMATCH'
+                  ? 'As partes do pagamento não batem com o total.'
                 : code === 'AUTH_003'
                   ? 'Sessão expirada. Entre de novo.'
                   : 'Não foi possível registrar a venda.'
@@ -523,7 +583,11 @@ export function SaleScreen({
     ? 'Registrando…'
     : fullyByCredit
       ? `Confirmar · pago com vale`
-      : isFiado
+      : useSplit && fiadoRest
+        ? `Entrada ${formatBRL(splitSum / 100)} · fiado ${formatBRL((toPayCents - splitSum) / 100)}`
+        : useSplit
+          ? `Confirmar ${formatBRL(toPay)} (${splitMethods.join(' + ') || '…'})`
+          : isFiado
         ? `Registrar fiado de ${formatBRL(toPay)}`
         : method === 'Cartão' && installments > 1
           ? `Confirmar ${formatBRL(toPay)} em ${installments}x`
@@ -770,7 +834,107 @@ export function SaleScreen({
             )}
           </div>
 
-          {!fullyByCredit && (
+          {!fullyByCredit && useSplit && (
+            <div className="flex flex-col gap-2 rounded-xl border border-border p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold uppercase tracking-wider text-muted-foreground">
+                  {fiadoRest ? 'Entrada paga agora' : 'Pagamento dividido'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSplit(false)
+                    setFiadoRest(false)
+                  }}
+                  className="text-xs font-bold text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  Uma forma só
+                </button>
+              </div>
+              {parts.map((p, i) => {
+                const computed = splitParts[i]
+                const isAuto = computed?.auto
+                return (
+                  <div key={i} className="flex flex-col gap-1.5 rounded-lg bg-muted/40 p-2">
+                    <div className="flex items-center gap-1.5">
+                      {(['Pix', 'Cartão', 'Dinheiro'] as const).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => setParts((prev) => prev.map((x, j) => (j === i ? { ...x, method: m } : x)))}
+                          aria-pressed={p.method === m}
+                          className={`h-9 flex-1 rounded-lg border-2 text-xs font-extrabold cursor-pointer ${
+                            p.method === m ? 'border-brand-purple bg-brand-purple text-brand-purple-foreground' : 'border-border bg-background'
+                          }`}
+                        >
+                          {m}
+                        </button>
+                      ))}
+                      {parts.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setParts((prev) => prev.filter((_, j) => j !== i))}
+                          className="flex h-9 w-9 items-center justify-center rounded-lg text-destructive cursor-pointer"
+                          aria-label="Tirar esta parte"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
+                    {isAuto ? (
+                      <div className="flex h-10 items-center justify-between rounded-lg border border-dashed border-border bg-background px-3 text-sm">
+                        <span className="text-muted-foreground">O resto</span>
+                        <strong className={`tabular-nums ${computed.cents <= 0 ? 'text-destructive' : ''}`}>
+                          {computed.cents < 0 ? `passou ${formatBRL(-computed.cents / 100)}` : formatBRL(computed.cents / 100)}
+                        </strong>
+                      </div>
+                    ) : (
+                      <input
+                        value={p.amount}
+                        onChange={(e) => setParts((prev) => prev.map((x, j) => (j === i ? { ...x, amount: e.target.value } : x)))}
+                        inputMode="decimal"
+                        placeholder="Valor (R$)"
+                        aria-label={`Valor no ${p.method}`}
+                        className="h-10 rounded-lg border border-input bg-background px-3 text-sm"
+                      />
+                    )}
+                  </div>
+                )
+              })}
+              <div className="flex flex-wrap items-center gap-2">
+                {parts.length < 4 && (
+                  <button
+                    type="button"
+                    onClick={() => setParts((prev) => [...prev.slice(0, -1), { method: 'Cartão', amount: '' }, prev[prev.length - 1]])}
+                    className="h-8 rounded-lg px-2 text-xs font-bold text-primary hover:underline cursor-pointer"
+                  >
+                    + Outra forma
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setFiadoRest((v) => !v)}
+                  aria-pressed={fiadoRest}
+                  className={`h-8 rounded-lg border px-2.5 text-xs font-bold cursor-pointer ${
+                    fiadoRest ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300' : 'border-border text-muted-foreground'
+                  }`}
+                >
+                  O resto fica no fiado
+                </button>
+              </div>
+              <p className={`text-xs font-bold ${splitValid ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'}`}>
+                {fiadoRest
+                  ? splitValid
+                    ? `Entrada ${formatBRL(splitSum / 100)} · fica devendo ${formatBRL((toPayCents - splitSum) / 100)}`
+                    : 'A entrada passou do total.'
+                  : splitValid
+                    ? `Soma certinho: ${formatBRL(toPay)}`
+                    : 'As partes precisam somar o total.'}
+              </p>
+            </div>
+          )}
+
+          {!fullyByCredit && !useSplit && (
             <div className="grid grid-cols-2 gap-2">
               {METHODS.map((m) => {
                 const on = method === m
@@ -796,7 +960,20 @@ export function SaleScreen({
             </div>
           )}
 
-          {method === 'Cartão' && !fullyByCredit && (
+          {!fullyByCredit && !useSplit && (
+            <button
+              type="button"
+              onClick={() => {
+                setSplit(true)
+                setFiadoRest(method === 'Fiado')
+              }}
+              className="-mt-2 self-start text-xs font-bold text-primary hover:underline cursor-pointer"
+            >
+              Dividir pagamento (ex.: Pix + dinheiro)
+            </button>
+          )}
+
+          {showInstallments && !fullyByCredit && (
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-bold text-muted-foreground">Parcelas</span>
               <div className="flex flex-wrap gap-1.5">
@@ -815,18 +992,25 @@ export function SaleScreen({
                 ))}
               </div>
               <span className="text-xs text-muted-foreground">
-                {installments > 1 ? `${installments}x de ${formatBRL(toPay / installments)}` : 'À vista no cartão'}
+                {(() => {
+                  const cardDue = useSplit
+                    ? splitParts.filter((p) => p.method === 'Cartão').reduce((s, p) => s + Math.max(0, p.cents), 0) / 100
+                    : toPay
+                  return installments > 1 ? `${installments}x de ${formatBRL(cardDue / installments)} no cartão` : 'À vista no cartão'
+                })()}
               </span>
             </div>
           )}
 
-          {method === 'Dinheiro' && !fullyByCredit && (
+          {showCash && !fullyByCredit && (
             <div className="flex flex-col gap-1.5">
-              <span className="text-xs font-bold text-muted-foreground">Ela entregou</span>
+              <span className="text-xs font-bold text-muted-foreground">
+                {useSplit ? `Ela entregou (parte em dinheiro: ${formatBRL(cashDue)})` : 'Ela entregou'}
+              </span>
               <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setCashInput(toPay.toFixed(2).replace('.', ','))}
+                  onClick={() => setCashInput(cashDue.toFixed(2).replace('.', ','))}
                   className="h-10 rounded-lg border-2 border-border bg-background px-3 text-sm font-bold cursor-pointer"
                 >
                   Exato
@@ -867,15 +1051,17 @@ export function SaleScreen({
 
           {isFiado && !fullyByCredit && (
             <div className="flex flex-col gap-2 rounded-xl bg-amber-500/10 p-3">
-              <label className="flex flex-col gap-1 text-xs font-extrabold text-amber-800 dark:text-amber-300">
-                Nome da cliente (obrigatório no fiado)
-                <input
-                  value={customerName}
-                  onChange={(e) => setCustomerName(e.target.value)}
-                  placeholder="Ex.: Ana Souza"
-                  className="h-11 rounded-lg border border-amber-500/40 bg-card px-3 text-sm font-normal text-foreground"
-                />
-              </label>
+              <CustomerPicker
+                label="Nome da cliente (obrigatório no fiado)"
+                value={customerName}
+                onChange={setCustomerName}
+                customers={customers}
+                credits={openCredits}
+                activeCreditId={creditId}
+                onUseCredit={pickCreditOf}
+                placeholder="Buscar cliente ou digitar um nome novo"
+                tone="amber"
+              />
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs font-bold text-amber-800 dark:text-amber-300">Vai pagar em</span>
                 {(['Pix', 'Cartão', 'Dinheiro'] as const).map((m) => (
@@ -1004,12 +1190,15 @@ export function SaleScreen({
                 </button>
                 {showCustomer && (
                   <div className="px-3.5 pb-3">
-                    <input
+                    <CustomerPicker
+                      label="Cliente"
                       value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      placeholder="Nome da cliente"
-                      aria-label="Nome da cliente"
-                      className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+                      onChange={setCustomerName}
+                      customers={customers}
+                      credits={openCredits}
+                      activeCreditId={creditId}
+                      onUseCredit={pickCreditOf}
+                      placeholder="Buscar cliente ou digitar um nome novo"
                     />
                   </div>
                 )}

@@ -462,6 +462,9 @@ export function EditSaleDialog({
                   </button>
                 ))}
               </div>
+              {!PAYMENT_METHODS.includes(paymentMethod as never) && paymentMethod && (
+                <span className="text-[11px] text-muted-foreground">Atual: {paymentMethod} (fica assim se não trocar)</span>
+              )}
             </div>
 
             <div className="flex flex-col gap-2">

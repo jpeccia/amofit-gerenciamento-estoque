@@ -3,7 +3,8 @@
 import { auth } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { products, sales, cashClosures, storeCredits, storeCreditUses } from '@/lib/db/schema'
-import { and, desc, eq, gte, isNull, sql, inArray } from 'drizzle-orm'
+import { and, desc, eq, gte, isNull, isNotNull, sql, inArray } from 'drizzle-orm'
+import { summarizeCustomers, type CustomerSummary } from '@/lib/customers'
 import { headers } from 'next/headers'
 import { revalidatePath } from 'next/cache'
 import { PAYMENT_METHODS, type CashClosure, type Movement, type Summary } from '@/lib/constants'
@@ -67,6 +68,11 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
   discount?: number
   /** Parte paga com vale-troca (o resto vai na forma de pagamento escolhida). */
   storeCredit?: { creditId: number; amount: number }
+  /**
+   * Pagamento dividido (ex.: Pix + Dinheiro). Venda paga: as partes + o vale somam o total.
+   * Fiado: as partes são a entrada paga agora; o resto fica devendo.
+   */
+  payments?: { method: string; amount: number }[]
 }): Promise<{
   success: boolean
   error?: {
@@ -119,8 +125,23 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
   }
 
   const credit = input.storeCredit
+  // Pagamento dividido: cada parte numa forma (Pix, Cartão, Dinheiro)
+  const parts = input.payments && input.payments.length > 0 ? input.payments : null
+  const partsOk =
+    !parts ||
+    (parts.length <= 4 &&
+      parts.every(
+        (p) => PAYMENT_METHODS.includes(p.method as any) && typeof p.amount === 'number' && Number.isFinite(p.amount) && p.amount > 0
+      ))
+  const isPendingSale = (input.paymentStatus || 'paid') === 'pending'
+  // Venda paga dividida guarda "Pix + Dinheiro"; fiado com entrada guarda a forma prevista para o resto
+  const storedMethod =
+    parts && !isPendingSale ? Array.from(new Set(parts.map((p) => p.method))).join(' + ') : input.paymentMethod
   const methodOk =
-    PAYMENT_METHODS.includes(input.paymentMethod as any) || (input.paymentMethod === 'Vale-troca' && !!credit)
+    partsOk &&
+    (PAYMENT_METHODS.includes(input.paymentMethod as any) ||
+      (input.paymentMethod === 'Vale-troca' && !!credit) ||
+      (!!parts && !isPendingSale))
   if (!methodOk) {
     return {
       success: false,
@@ -206,7 +227,8 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
   }
 
   try {
-    let paidTotal = 0 // valor recebido na hora (para o caixa)
+    // Dinheiro recebido na hora, por forma de pagamento (para o caixa)
+    let ledger: { method: string; amount: number }[] = []
     await db.transaction(async (tx) => {
       const lines: {
         item: (typeof input.items)[number]
@@ -308,13 +330,24 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
         }
       }
 
-      // Fiado pago inteiro com vale vira venda paga
-      const initialStatus =
-        (input.paymentStatus || 'paid') === 'pending' && creditCents >= totalCents ? 'paid' : input.paymentStatus || 'paid'
-      const paidCents = initialStatus === 'paid' ? totalCents : creditCents
+      // Partes do pagamento dividido (em centavos)
+      const partCents = parts ? parts.map((p) => ({ method: p.method, cents: Math.round(p.amount * 100) })) : null
+      const moneyCents = partCents ? partCents.reduce((s, p) => s + p.cents, 0) : 0
+      if (partCents) {
+        if (!isPendingSale && creditCents + moneyCents !== totalCents) throw new Error('PAYMENTS_MISMATCH')
+        if (isPendingSale && creditCents + moneyCents > totalCents) throw new Error('PAYMENTS_MISMATCH')
+      }
+
+      // Fiado pago inteiro (com vale e/ou entrada) vira venda paga
+      const initialStatus = isPendingSale && creditCents + moneyCents >= totalCents ? 'paid' : input.paymentStatus || 'paid'
+      const paidCents = initialStatus === 'paid' ? totalCents : creditCents + moneyCents
       const paidShares = distributeCents(paidCents, netLineCents)
       // Para o caixa entra só o que foi pago em dinheiro/Pix/cartão (o vale não é dinheiro novo)
-      paidTotal = initialStatus === 'paid' ? (totalCents - creditCents) / 100 : 0
+      if (partCents) {
+        ledger = partCents.map((p) => ({ method: p.method, amount: p.cents / 100 }))
+      } else if (initialStatus === 'paid' && totalCents - creditCents > 0) {
+        ledger = [{ method: input.paymentMethod, amount: (totalCents - creditCents) / 100 }]
+      }
 
       for (let i = 0; i < lines.length; i++) {
         const l = lines[i]
@@ -332,7 +365,7 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
           unitPrice: chargedUnitPrice.toFixed(2),
           unitCost: l.unitCost,
           total: lineTotal.toFixed(2),
-          paymentMethod: input.paymentMethod,
+          paymentMethod: storedMethod,
           color: l.item.color || null,
           installments: input.installments || 1,
           paymentStatus: initialStatus,
@@ -347,15 +380,15 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
     })
 
     // Dinheiro recebido na hora, para o caixa (nunca impede a venda se falhar)
-    if (paidTotal > 0) {
-      await recordPayment({ userId, amount: paidTotal, method: input.paymentMethod, kind: 'venda', saleGroupId })
+    for (const part of ledger) {
+      await recordPayment({ userId, amount: part.amount, method: part.method, kind: 'venda', saleGroupId })
     }
 
     revalidatePath('/')
     return { success: true }
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : ''
-    if (errorMsg.startsWith('CREDIT_')) {
+    if (errorMsg.startsWith('CREDIT_') || errorMsg === 'PAYMENTS_MISMATCH') {
       return { success: false, error: { error: 'Conflict', message: errorMsg, statusCode: 409 } }
     }
     const isNotFound = errorMsg === 'PRODUCT_NOT_FOUND'
@@ -669,6 +702,29 @@ export async function getRecentMovements(limit = 8) {
         error_details: internalLog,
       })
     )
+    return []
+  }
+}
+
+/** Clientes que já compraram (pelo nome nas vendas), para a busca de cliente na venda. */
+export async function getCustomers(): Promise<CustomerSummary[]> {
+  try {
+    const userId = await getUserId()
+    const rows = await db
+      .select({
+        id: sales.id,
+        customerName: sales.customerName,
+        createdAt: sales.createdAt,
+        saleGroupId: sales.saleGroupId,
+        total: sales.total,
+        amountPaid: sales.amountPaid,
+        paymentStatus: sales.paymentStatus,
+      })
+      .from(sales)
+      .where(and(eq(sales.userId, userId), eq(sales.type, 'sale'), isNull(sales.deletedAt), isNotNull(sales.customerName)))
+    return summarizeCustomers(rows)
+  } catch (err) {
+    console.error('Falha ao carregar as clientes:', err)
     return []
   }
 }
@@ -1460,7 +1516,9 @@ export async function updateSale(
     }
   }
 
-  if (!PAYMENT_METHODS.includes(input.paymentMethod as any)) {
+  // Forma fora da lista (ex.: "Pix + Dinheiro" ou "Vale-troca") só vale se for a que a venda já tem
+  const standardMethod = PAYMENT_METHODS.includes(input.paymentMethod as any)
+  if (!standardMethod && (typeof input.paymentMethod !== 'string' || !input.paymentMethod.trim())) {
     return {
       success: false,
       error: {
@@ -1479,6 +1537,9 @@ export async function updateSale(
         .where(and(eq(sales.id, saleId), eq(sales.userId, userId), isNull(sales.deletedAt)))
 
       if (!sale) {
+        throw new Error('SALE_NOT_FOUND')
+      }
+      if (!standardMethod && input.paymentMethod !== sale.paymentMethod) {
         throw new Error('SALE_NOT_FOUND')
       }
 

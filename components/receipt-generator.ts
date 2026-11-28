@@ -33,6 +33,8 @@ export interface ReceiptData {
   change?: number | null
   /** Parte paga com vale-troca. */
   storeCredit?: { code: string; amount: number } | null
+  /** Pagamento dividido (ou entrada do fiado): quanto foi em cada forma. */
+  payments?: { method: string; amount: number }[] | null
 }
 
 const PAGE_WIDTH = 80
@@ -205,7 +207,15 @@ function layout(doc: jsPDF, data: ReceiptData, logo: { dataUrl: string; ratio: n
         : credit
           ? `${data.paymentMethod} (${brl(rest)})`
           : data.paymentMethod
-  row('Pagamento', payment, 'normal', 8)
+  const split = data.payments && data.payments.length > 0 ? data.payments : null
+  if (split) {
+    for (const p of split) {
+      const label = p.method === 'Cartão' && data.installments > 1 ? `Cartão (${data.installments}x)` : p.method
+      row(data.pending ? `Entrada no ${label}` : label, brl(p.amount), 'normal', 8)
+    }
+  } else {
+    row('Pagamento', payment, 'normal', 8)
+  }
   if (data.cashReceived != null && data.change != null) {
     row('Recebido', brl(data.cashReceived), 'normal', 8)
     row('Troco', brl(data.change), 'bold', 8.5)
