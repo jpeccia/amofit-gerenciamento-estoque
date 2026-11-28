@@ -118,6 +118,17 @@ export function Dashboard({
     return groups.size
   }, [allSales])
 
+  // Total a receber considerando TODOS os fiados em aberto (não só os de hoje)
+  const pendingTotal = useMemo(() => {
+    let sum = 0
+    for (const s of allSales) {
+      if (s.type === 'sale' && s.paymentStatus === 'pending') {
+        sum += Number(s.total) - Number(s.amountPaid || 0)
+      }
+    }
+    return sum
+  }, [allSales])
+
   const lowStock = useMemo(
     () => products.filter((p) => p.quantity <= LOW_STOCK_THRESHOLD),
     [products]
@@ -396,7 +407,7 @@ export function Dashboard({
                 </span>
               </div>
               <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
-                {mask(summary.totalPending)}
+                {mask(pendingTotal)}
               </p>
               <p className="text-[11px] font-medium text-muted-foreground">
                 {pendingCount} {pendingCount === 1 ? 'fiado' : 'fiados'} em aberto
@@ -425,7 +436,7 @@ export function Dashboard({
                       </span>
                     </span>
                     <span className="font-heading text-sm font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
-                      {mask(summary.totalPending)}
+                      {mask(pendingTotal)}
                     </span>
                     <ChevronRight className="h-4 w-4 shrink-0 text-muted-foreground" />
                   </button>
