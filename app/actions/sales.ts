@@ -4,7 +4,8 @@ import { auth } from '@/lib/auth'
 import { db } from '@/lib/db'
 import { products, sales, cashClosures, salePayments, storeCredits, storeCreditUses } from '@/lib/db/schema'
 import { and, desc, eq, gte, isNull, isNotNull, sql, inArray } from 'drizzle-orm'
-import { summarizeCustomers, type CustomerSummary } from '@/lib/customers'
+import { normalizeName, summarizeCustomers, type CustomerSummary } from '@/lib/customers'
+import { getPhoneMap, saveCustomerPhone } from '@/lib/customer-contacts'
 import { headers } from 'next/headers'
 import { revalidatePath } from 'next/cache'
 import { PAYMENT_METHODS, type CashClosure, type Movement, type Summary } from '@/lib/constants'
@@ -73,6 +74,8 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
    * Fiado: as partes são a entrada paga agora; o resto fica devendo.
    */
   payments?: { method: string; amount: number }[]
+  /** WhatsApp da cliente (opcional): fica salvo para cobrar e mandar comprovante depois. */
+  customerPhone?: string
 }): Promise<{
   success: boolean
   error?: {
@@ -384,6 +387,10 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
     // Dinheiro recebido na hora, para o caixa (nunca impede a venda se falhar)
     for (const part of ledger) {
       await recordPayment({ userId, amount: part.amount, method: part.method, kind: 'venda', saleGroupId })
+    }
+    // Telefone opcional da cliente (só grava quando veio um número; nunca apaga o que já tinha)
+    if (input.customerName?.trim() && input.customerPhone?.trim()) {
+      await saveCustomerPhone(userId, input.customerName, input.customerPhone)
     }
 
     revalidatePath('/')
@@ -758,7 +765,8 @@ export async function getCustomers(): Promise<CustomerSummary[]> {
       })
       .from(sales)
       .where(and(eq(sales.userId, userId), eq(sales.type, 'sale'), isNull(sales.deletedAt), isNotNull(sales.customerName)))
-    return summarizeCustomers(rows)
+    const phones = await getPhoneMap(userId)
+    return summarizeCustomers(rows).map((c) => ({ ...c, phone: phones[normalizeName(c.name)] || null }))
   } catch (err) {
     console.error('Falha ao carregar as clientes:', err)
     return []

@@ -30,6 +30,8 @@ export interface CustomerSummary {
   purchases: number
   /** Quanto ela deve em fiados em aberto. */
   owes: number
+  /** WhatsApp salvo ("5511987654321"), se tiver. */
+  phone?: string | null
 }
 
 /** Junta as vendas por cliente (ignorando maiúsculas e acentos), mais recentes primeiro. */

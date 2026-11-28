@@ -3,6 +3,7 @@
 import jsPDF from 'jspdf'
 import { formatBRL } from '@/lib/constants'
 import { getStorePixConfig } from '@/lib/pix-config'
+import { whatsappUrl } from '@/lib/phone'
 
 export interface ReceiptItem {
   name: string
@@ -305,7 +306,13 @@ export function downloadBlob(blob: Blob, fileName: string): void {
  * (WhatsApp, etc.) with the PDF attached. Otherwise downloads the PDF and opens
  * WhatsApp with a ready message so the file can be attached.
  */
-export async function shareReceipt(blob: Blob, fileName: string, message: string): Promise<'shared' | 'fallback'> {
+export async function shareReceipt(
+  blob: Blob,
+  fileName: string,
+  message: string,
+  /** WhatsApp da cliente: no PC (sem compartilhar arquivo) abre direto a conversa dela. */
+  phone?: string | null
+): Promise<'shared' | 'fallback'> {
   const file = new File([blob], fileName, { type: 'application/pdf' })
   const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean }
   if (typeof nav.share === 'function' && nav.canShare?.({ files: [file] })) {
@@ -318,7 +325,7 @@ export async function shareReceipt(blob: Blob, fileName: string, message: string
     }
   }
   downloadBlob(blob, fileName)
-  window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(message)}`, '_blank')
+  window.open(whatsappUrl(phone, message), '_blank')
   return 'fallback'
 }
 
@@ -421,4 +428,41 @@ export function creditMessage(data: CreditVoucherData): string {
     (data.expiresAt ? `, válido até ${fmtDay(data.expiresAt)}` : '') +
     '. É só falar o código ou o seu nome na próxima compra.'
   )
+}
+
+/** Comprovante em texto, para abrir já escrito na conversa do WhatsApp da cliente. */
+export function receiptText(data: ReceiptData): string {
+  const first = data.customerName?.trim().split(' ')[0]
+  const hello = first ? `Olá, ${first.charAt(0).toUpperCase()}${first.slice(1)}! 💜` : 'Olá! 💜'
+  const when = new Intl.DateTimeFormat('pt-BR', {
+    timeZone: 'America/Sao_Paulo',
+    day: '2-digit',
+    month: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(data.date)
+  const lines: string[] = [hello, '', `*Comprovante da sua compra na AMÔFIT* (${when})`]
+  for (const i of data.items) {
+    const total = i.lineTotal ?? i.unitPrice * i.qty
+    lines.push(`• ${i.qty}x ${i.name} ${i.size}${i.color ? ` (${i.color})` : ''}: ${brl(total)}`)
+  }
+  if (data.discount > 0) lines.push(`Desconto: - ${brl(data.discount)}`)
+  lines.push(`*Total: ${brl(data.total)}*`)
+  if (data.storeCredit && data.storeCredit.amount > 0) lines.push(`Vale-troca ${data.storeCredit.code}: - ${brl(data.storeCredit.amount)}`)
+  if (data.payments && data.payments.length > 0) {
+    for (const p of data.payments) lines.push(`${data.pending ? 'Entrada no ' : ''}${p.method}: ${brl(p.amount)}`)
+  } else if (!data.pending) {
+    lines.push(
+      `Pagamento: ${data.paymentMethod}${data.installments > 1 ? ` em ${data.installments}x de ${brl(data.total / data.installments)}` : ''}`
+    )
+  }
+  if (data.change != null && data.change > 0) lines.push(`Troco: ${brl(data.change)}`)
+  if (data.pending) {
+    const open = Math.max(0, data.total - (data.amountPaid || 0))
+    lines.push(
+      `Fica em aberto: *${brl(open)}*${data.installments > 1 ? ` (${data.installments}x de ${brl(open / data.installments)} no ${data.paymentMethod})` : ''}`
+    )
+  }
+  lines.push('', 'Obrigada pela preferência!', '— SE AME. SE MOVA. —')
+  return lines.join('\n')
 }

@@ -29,12 +29,15 @@ import {
   generateReceiptPDF,
   receiptFileName,
   receiptMessage,
+  receiptText,
   shareReceipt,
   downloadBlob,
   type ReceiptData,
 } from '@/components/receipt-generator'
 import { APP_ROUTES } from '@/components/app-shell'
 import { CustomerPicker } from '@/components/customer-picker'
+import { normalizeName } from '@/lib/customers'
+import { formatPhoneBR, normalizePhoneBR, whatsappUrl } from '@/lib/phone'
 import type { CustomerSummary } from '@/lib/customers'
 
 type Method = 'Pix' | 'Cartão' | 'Dinheiro' | 'Fiado'
@@ -88,6 +91,9 @@ export function SaleScreen({
   const [payLater, setPayLater] = useState<PayLater>('Pix')
   const [installments, setInstallments] = useState(1)
   const [customerName, setCustomerName] = useState('')
+  // WhatsApp da cliente (opcional): vem preenchido quando ela já tem número salvo
+  const [customerPhone, setCustomerPhone] = useState('')
+  const [phoneTouched, setPhoneTouched] = useState(false)
   const [showCustomer, setShowCustomer] = useState(false)
   const [showDiscount, setShowDiscount] = useState(false)
   const [discountMode, setDiscountMode] = useState<'valor' | 'pct'>('valor')
@@ -322,6 +328,49 @@ export function SaleScreen({
   /** O que fica devendo no fiado (depois do vale e da entrada). */
   const fiadoOwed = isFiado ? (useSplit ? Math.max(0, toPayCents - splitSum) / 100 : toPay) : 0
 
+  // Cliente já conhecida com telefone salvo: preenche o WhatsApp (se ninguém digitou outro)
+  const knownCustomer = useMemo(() => {
+    const key = normalizeName(customerName)
+    return key ? customers.find((c) => normalizeName(c.name) === key) || null : null
+  }, [customers, customerName])
+  useEffect(() => {
+    if (phoneTouched) return
+    setCustomerPhone(knownCustomer?.phone ? formatPhoneBR(knownCustomer.phone) : '')
+  }, [knownCustomer, phoneTouched])
+  const phoneDigits = normalizePhoneBR(customerPhone)
+  const phoneInvalid = customerPhone.trim() !== '' && !phoneDigits
+  // Abrir o WhatsApp dela com o comprovante logo depois de confirmar (vem marcado quando há número)
+  const [sendOnConfirm, setSendOnConfirm] = useState(true)
+  /** Depois de confirmar: o WhatsApp abriu com o comprovante, ou o navegador bloqueou. */
+  const [autoSent, setAutoSent] = useState<'opened' | 'blocked' | null>(null)
+  const canAutoSend = !!customerName.trim() && !!phoneDigits
+
+  const phoneField = customerName.trim() ? (
+    <div className="flex flex-col gap-1.5">
+      <label className="flex flex-col gap-1 text-xs font-extrabold text-muted-foreground">
+        WhatsApp da cliente (opcional)
+        <input
+          value={customerPhone}
+          onChange={(e) => {
+            setCustomerPhone(e.target.value)
+            setPhoneTouched(true)
+          }}
+          inputMode="tel"
+          autoComplete="off"
+          placeholder="(11) 98765-4321"
+          className={`h-11 rounded-lg border bg-background px-3 text-sm font-normal text-foreground ${phoneInvalid ? 'border-destructive' : 'border-input'}`}
+        />
+      </label>
+      {phoneInvalid ? (
+        <span className="text-[11px] font-semibold text-destructive">Confira o número: DDD + número (ou deixe em branco).</span>
+      ) : knownCustomer?.phone && !phoneTouched ? (
+        <span className="text-[11px] text-muted-foreground">Número salvo da cliente.</span>
+      ) : phoneDigits ? (
+        <span className="text-[11px] text-muted-foreground">Fica salvo para cobrar e mandar comprovante depois.</span>
+      ) : null}
+    </div>
+  ) : null
+
   /** "Usar vale" a partir da cliente escolhida na busca. */
   function pickCreditOf(id: number) {
     setCreditId(id)
@@ -338,6 +387,8 @@ export function SaleScreen({
     setPayLater('Pix')
     setInstallments(1)
     setCustomerName('')
+    setCustomerPhone('')
+    setPhoneTouched(false)
     setShowCustomer(false)
     setShowDiscount(false)
     setDiscountInput('')
@@ -352,6 +403,8 @@ export function SaleScreen({
     ])
     setLastSale(null)
     setReceiptBlob(null)
+    setAutoSent(null)
+    setSendOnConfirm(true)
     setTimeout(() => searchRef.current?.focus(), 50)
   }
 
@@ -363,6 +416,7 @@ export function SaleScreen({
       return toast.error('No fiado, informe o nome da cliente.')
     }
     if (discountInvalid) return toast.error('Confira o desconto.')
+    if (phoneInvalid) return toast.error('Confira o WhatsApp da cliente (ou deixe em branco).')
     if (useSplit && !splitValid) {
       return toast.error(fiadoRest ? 'A entrada passou do total.' : 'As partes do pagamento precisam somar o total.')
     }
@@ -387,6 +441,11 @@ export function SaleScreen({
       storeCredit: credit && creditAmount > 0 ? { code: credit.code, amount: creditAmount } : null,
     }
 
+    // A janela do WhatsApp precisa abrir ainda no toque (depois de esperar o servidor o
+    // navegador bloqueia); ela recebe o endereço com o comprovante quando a venda gravar
+    const autoSend = sendOnConfirm && canAutoSend
+    const waWin = autoSend ? window.open('', '_blank') : null
+
     setSubmitting(true)
     try {
       const res = await registerSale({
@@ -403,6 +462,7 @@ export function SaleScreen({
         installments: realInstallments,
         paymentStatus: isFiado ? 'pending' : 'paid',
         customerName: customerName.trim() || undefined,
+        customerPhone: (customerName.trim() && normalizePhoneBR(customerPhone)) || undefined,
         discount: discount > 0 ? discount : undefined,
         storeCredit: credit && creditAmount > 0 ? { creditId: credit.id, amount: creditAmount } : undefined,
         payments: paidParts.length > 0 ? paidParts : undefined,
@@ -422,7 +482,19 @@ export function SaleScreen({
                   ? 'Sessão expirada. Entre de novo.'
                   : 'Não foi possível registrar a venda.'
         toast.error(msg)
+        waWin?.close()
         return
+      }
+      if (autoSend) {
+        const url = whatsappUrl(phoneDigits, receiptText(receipt))
+        if (waWin) {
+          waWin.location.href = url
+          setAutoSent('opened')
+        } else {
+          setAutoSent('blocked')
+        }
+      } else {
+        setAutoSent(null)
       }
       setLastSale(receipt)
       setReceiptBlob(null)
@@ -432,6 +504,7 @@ export function SaleScreen({
       router.refresh()
     } catch {
       toast.error('Não foi possível registrar a venda.')
+      waWin?.close()
     } finally {
       setSubmitting(false)
     }
@@ -441,7 +514,7 @@ export function SaleScreen({
     if (!lastSale || !receiptBlob) return
     setSharing(true)
     try {
-      const r = await shareReceipt(receiptBlob, receiptFileName(lastSale.date), receiptMessage(lastSale))
+      const r = await shareReceipt(receiptBlob, receiptFileName(lastSale.date), receiptMessage(lastSale), normalizePhoneBR(customerPhone))
       if (r === 'fallback') toast.info('PDF baixado. Anexe na conversa do WhatsApp que abriu.')
     } catch {
       toast.error('Não foi possível enviar o comprovante.')
@@ -485,6 +558,21 @@ export function SaleScreen({
             <p className="mt-2 text-lg font-extrabold text-emerald-600 dark:text-emerald-400">Troco: {money(lastSale.change)}</p>
           )}
         </div>
+        {autoSent === 'opened' && (
+          <p className="w-full rounded-xl bg-emerald-500/10 p-3 text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+            O WhatsApp dela abriu com o comprovante escrito. É só tocar em enviar lá.
+          </p>
+        )}
+        {autoSent === 'blocked' && (
+          <button
+            type="button"
+            onClick={() => window.open(whatsappUrl(phoneDigits, receiptText(lastSale)), '_blank')}
+            className="flex h-12 w-full items-center justify-center gap-2 rounded-xl border border-emerald-500/40 font-bold text-emerald-700 cursor-pointer dark:text-emerald-400"
+          >
+            <Share2 className="h-4 w-4" />
+            Abrir o WhatsApp dela com o comprovante
+          </button>
+        )}
         <div className="grid w-full gap-2 sm:grid-cols-2">
           <button
             type="button"
@@ -1086,6 +1174,7 @@ export function SaleScreen({
                 placeholder="Buscar cliente ou digitar um nome novo"
                 tone="amber"
               />
+              {phoneField}
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="text-xs font-bold text-amber-800 dark:text-amber-300">Vai pagar em</span>
                 {(['Pix', 'Cartão', 'Dinheiro'] as const).map((m) => (
@@ -1247,11 +1336,31 @@ export function SaleScreen({
                       onUseCredit={pickCreditOf}
                       placeholder="Buscar cliente ou digitar um nome novo"
                     />
+                    <div className="mt-2">{phoneField}</div>
                   </div>
                 )}
               </div>
             )}
           </div>
+
+          {canAutoSend ? (
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3">
+              <input
+                type="checkbox"
+                checked={sendOnConfirm}
+                onChange={(e) => setSendOnConfirm(e.target.checked)}
+                className="mt-0.5 h-5 w-5 shrink-0 accent-emerald-600"
+              />
+              <span className="text-sm">
+                <span className="block font-bold">Enviar o comprovante no WhatsApp dela</span>
+                <span className="block text-xs text-muted-foreground">
+                  Ao confirmar, abre a conversa com {formatPhoneBR(phoneDigits)} e o comprovante já escrito: é só tocar em enviar.
+                </span>
+              </span>
+            </label>
+          ) : customerName.trim() ? (
+            <p className="text-[11px] text-muted-foreground">Com o WhatsApp da cliente, o comprovante já sai para ela ao confirmar.</p>
+          ) : null}
 
           <button
             type="button"

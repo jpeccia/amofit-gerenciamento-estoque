@@ -228,6 +228,19 @@ export const storeCreditUses = pgTable('store_credit_uses', {
   index('store_credit_uses_group_idx').on(table.saleGroupId),
 ])
 
+/** Contato da cliente (o app não tem cadastro: a cliente é o nome nas vendas). */
+export const customerContacts = pgTable('customer_contacts', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  /** Nome sem acento e em minúsculas (como a busca de clientes compara). */
+  nameKey: text('nameKey').notNull(),
+  name: text('name').notNull(),
+  phone: text('phone'),
+  updatedAt: timestamp('updatedAt').notNull().defaultNow(),
+}, (table) => [
+  index('customer_contacts_user_idx').on(table.userId),
+])
+
 /** Registro de cada troca/devolução feita a partir de uma venda. */
 export const saleExchanges = pgTable('sale_exchanges', {
   id: serial('id').primaryKey(),

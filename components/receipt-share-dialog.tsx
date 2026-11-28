@@ -27,10 +27,13 @@ import {
  */
 export function ReceiptShareDialog({
   data,
+  phone = null,
   onOpenChange,
 }: {
   data: ReceiptData | null
   onOpenChange: (open: boolean) => void
+  /** WhatsApp da cliente (opcional): no PC abre direto a conversa dela. */
+  phone?: string | null
 }) {
   const [blob, setBlob] = useState<Blob | null>(null)
   const [sharing, setSharing] = useState(false)
@@ -53,7 +56,7 @@ export function ReceiptShareDialog({
     if (!data || !blob) return
     setSharing(true)
     try {
-      const result = await shareReceipt(blob, receiptFileName(data.date), receiptMessage(data))
+      const result = await shareReceipt(blob, receiptFileName(data.date), receiptMessage(data), phone)
       if (result === 'fallback') toast.info('PDF baixado. Anexe o arquivo na conversa do WhatsApp que abriu.')
     } catch {
       toast.error('Não foi possível enviar o comprovante.')

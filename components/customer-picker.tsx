@@ -4,6 +4,7 @@ import { useId, useMemo, useRef, useState } from 'react'
 import { History, Ticket, UserPlus } from 'lucide-react'
 import { formatBRL } from '@/lib/constants'
 import { normalizeName, searchCustomers, type CustomerSummary } from '@/lib/customers'
+import { formatPhoneBR } from '@/lib/phone'
 
 const fmtDay = new Intl.DateTimeFormat('pt-BR', { timeZone: 'America/Sao_Paulo', day: '2-digit', month: '2-digit' })
 
@@ -156,6 +157,7 @@ export function CustomerPicker({
                     <span className="block truncate text-sm font-bold">{o.c.name}</span>
                     <span className="block truncate text-[11px] text-muted-foreground">
                       {o.c.purchases} {o.c.purchases === 1 ? 'compra' : 'compras'} · última {fmtDay.format(new Date(o.c.lastPurchase))}
+                      {o.c.phone ? ` · ${formatPhoneBR(o.c.phone)}` : ''}
                     </span>
                   </span>
                   <span className="flex shrink-0 flex-col items-end gap-0.5">

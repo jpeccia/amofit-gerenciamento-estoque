@@ -8,6 +8,7 @@ import { formatBRL, type Movement, type Product } from '@/lib/constants'
 import { groupByModel, modelKey } from '@/lib/product-models'
 import { registerExchange, type ExchangeResult, type ExchangeSettle } from '@/app/actions/exchanges'
 import { APP_ROUTES } from '@/components/app-shell'
+import { normalizeName } from '@/lib/customers'
 import { creditFileName, creditMessage, downloadBlob, generateCreditPDF, shareReceipt } from '@/components/receipt-generator'
 
 const TZ = 'America/Sao_Paulo'
@@ -49,7 +50,16 @@ function Header({ title, sub, onBack }: { title: string; sub?: string; onBack?: 
  * Troca ou devolução a partir de uma venda (conceito "Pela venda" + vale-troca):
  * o que voltou → o que ela quer → resumo com a diferença → pronto (e o vale, se houver).
  */
-export function ExchangeFlow({ saleRows, products }: { saleRows: Movement[]; products: Product[] }) {
+export function ExchangeFlow({
+  saleRows,
+  products,
+  phones = {},
+}: {
+  saleRows: Movement[]
+  products: Product[]
+  /** WhatsApp das clientes: nome normalizado → número. */
+  phones?: Record<string, string>
+}) {
   const router = useRouter()
   const first = saleRows[0]
   const createdAt = new Date(first.createdAt)
@@ -201,7 +211,7 @@ export function ExchangeFlow({ saleRows, products }: { saleRows: Movement[]; pro
     if (!voucher) return
     try {
       const blob = valeBlob || (await generateCreditPDF(voucher))
-      const r = await shareReceipt(blob, creditFileName(voucher.code), creditMessage(voucher))
+      const r = await shareReceipt(blob, creditFileName(voucher.code), creditMessage(voucher), phones[normalizeName(voucher.customerName)] || null)
       if (r === 'fallback') toast.info('PDF do vale baixado. Anexe na conversa do WhatsApp que abriu.')
     } catch {
       toast.error('Não foi possível enviar o vale.')

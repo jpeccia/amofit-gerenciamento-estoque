@@ -29,7 +29,10 @@ import { creditFileName, downloadBlob, generateCreditPDF, type ReceiptData } fro
 import { EditSaleDialog, type EditSaleMovement } from '@/components/edit-sale-dialog'
 import { APP_ROUTES } from '@/components/app-shell'
 import type { ExchangeRecord, StoreCredit } from '@/app/actions/credits'
-import { Eye, EyeOff, Repeat, Ticket } from 'lucide-react'
+import { Eye, EyeOff, Phone, Repeat, Ticket } from 'lucide-react'
+import { normalizeName } from '@/lib/customers'
+import { formatPhoneBR, whatsappUrl } from '@/lib/phone'
+import { setCustomerPhone } from '@/app/actions/customers'
 
 const TZ = 'America/Sao_Paulo'
 const PAGE_SIZE = 30
@@ -117,15 +120,85 @@ export function SalesPanel({
   products,
   credits = [],
   exchanges = [],
+  phones = {},
   initialTab = 'vendas',
 }: {
   sales: Movement[]
   products: Product[]
   credits?: StoreCredit[]
   exchanges?: ExchangeRecord[]
+  /** WhatsApp das clientes: nome normalizado → número. */
+  phones?: Record<string, string>
   initialTab?: Tab
 }) {
   const router = useRouter()
+  const phoneOf = (name: string | null | undefined) => (name ? phones[normalizeName(name)] || null : null)
+  // Editar o WhatsApp de uma cliente (nos cards de Fiados e Vales)
+  const [phoneEdit, setPhoneEdit] = useState<{ name: string; value: string } | null>(null)
+  const [savingPhone, setSavingPhone] = useState(false)
+
+  async function savePhone() {
+    if (!phoneEdit) return
+    setSavingPhone(true)
+    try {
+      const res = await setCustomerPhone(phoneEdit.name, phoneEdit.value)
+      if (!res.success) {
+        toast.error(res.error || 'Não foi possível salvar o telefone.')
+        return
+      }
+      toast.success(phoneEdit.value.trim() ? 'WhatsApp salvo.' : 'WhatsApp removido.')
+      setPhoneEdit(null)
+      router.refresh()
+    } finally {
+      setSavingPhone(false)
+    }
+  }
+
+  /** Mostra o WhatsApp da cliente e deixa pôr ou trocar o número (opcional). */
+  function phoneLine(name: string) {
+    if (name === 'Cliente sem nome') return null
+    const current = phoneOf(name)
+    if (phoneEdit && phoneEdit.name === name) {
+      return (
+        <div className="flex items-center gap-2">
+          <input
+            value={phoneEdit.value}
+            onChange={(e) => setPhoneEdit({ name, value: e.target.value })}
+            inputMode="tel"
+            placeholder="(11) 98765-4321"
+            aria-label={`WhatsApp de ${name}`}
+            autoFocus
+            className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-sm"
+          />
+          <button
+            type="button"
+            onClick={savePhone}
+            disabled={savingPhone}
+            className="h-9 rounded-lg bg-brand-purple px-3 text-xs font-bold text-brand-purple-foreground cursor-pointer disabled:opacity-50"
+          >
+            {savingPhone ? 'Salvando…' : 'Salvar'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPhoneEdit(null)}
+            className="h-9 rounded-lg border border-border px-2.5 text-xs font-bold cursor-pointer"
+          >
+            Cancelar
+          </button>
+        </div>
+      )
+    }
+    return (
+      <button
+        type="button"
+        onClick={() => setPhoneEdit({ name, value: current ? formatPhoneBR(current) : '' })}
+        className="flex items-center gap-1.5 self-start text-[11px] font-bold text-muted-foreground hover:text-foreground cursor-pointer"
+      >
+        <Phone className="h-3.5 w-3.5" />
+        {current ? formatPhoneBR(current) : '+ WhatsApp (opcional)'}
+      </button>
+    )
+  }
   const [tab, setTab] = useState<Tab>(initialTab)
   const [period, setPeriod] = useState<PeriodKey>('mes')
   const [search, setSearch] = useState('')
@@ -241,7 +314,7 @@ export function SalesPanel({
       `• Saldo: *${formatBRL(c.balance)}*\n• Código: *${c.code}*\n` +
       (c.expiresAt ? `• Válido até: ${fmtDate.format(new Date(c.expiresAt))}\n` : '') +
       `\nÉ só falar o código ou o seu nome na próxima compra.`
-    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank')
+    window.open(whatsappUrl(phoneOf(c.customerName), text), '_blank')
   }
 
   // ---- Ações -------------------------------------------------------------
@@ -280,13 +353,13 @@ export function SalesPanel({
 
   function charge(g: SaleGroup) {
     const text = debtText(g.customerName, g.description, g.total, g.paid, g.remaining)
-    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank')
+    window.open(whatsappUrl(phoneOf(g.customerName), text), '_blank')
   }
 
   function chargeClient(c: (typeof fiadoClients)[number]) {
     const description = c.groups.map((g) => g.description).join(' + ')
     const text = debtText(c.name === 'Cliente sem nome' ? null : c.name, description, c.total, c.paid, c.remaining)
-    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank')
+    window.open(whatsappUrl(phoneOf(c.name), text), '_blank')
   }
 
   async function handleReceive(id: number, amount: number, payMethod: string) {
@@ -832,6 +905,7 @@ export function SalesPanel({
                         {money(open ? c.balance : c.amount)}
                       </span>
                     </div>
+                    {open && phoneLine(c.customerName)}
                     {open && (
                       <div className="grid grid-cols-3 gap-2">
                         <button
@@ -937,6 +1011,7 @@ export function SalesPanel({
                         <ChevronDown className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${isOpen ? 'rotate-180' : ''}`} />
                       </button>
                     </div>
+                    <div className="-mt-1 flex px-3.5 pb-2">{phoneLine(c.name)}</div>
                     <div className="flex gap-2 px-3.5 pb-3.5">
                       <button
                         type="button"
@@ -999,6 +1074,7 @@ export function SalesPanel({
       />
       <ReceiptShareDialog
         data={receiptData}
+        phone={phoneOf(receiptData?.customerName)}
         onOpenChange={(o) => {
           if (!o) setReceiptData(null)
         }}

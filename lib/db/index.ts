@@ -192,4 +192,24 @@ export const exchangeSchemaReady = pool
     return false
   })
 
+// Telefone das clientes: tabela nova (nada muda nas que já existem).
+export const contactsSchemaReady = pool
+  .query(`
+    CREATE TABLE IF NOT EXISTS customer_contacts (
+      id SERIAL PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "nameKey" TEXT NOT NULL,
+      "name" TEXT NOT NULL,
+      "phone" TEXT,
+      "updatedAt" TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS customer_contacts_user_idx ON customer_contacts ("userId");
+    CREATE UNIQUE INDEX IF NOT EXISTS customer_contacts_user_name_uq ON customer_contacts ("userId", "nameKey");
+  `)
+  .then(() => true)
+  .catch((err) => {
+    console.error('Falha ao preparar a tabela de contatos:', err)
+    return false
+  })
+
 export const db = drizzle(pool, { schema })
