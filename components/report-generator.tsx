@@ -909,3 +909,259 @@ export function generateProductsInventoryPDF(
     : `inventario_estoque_amofit_${new Date().toISOString().slice(0, 10)}`
   doc.save(`${fileSlug}.pdf`)
 }
+
+/**
+ * Generates and downloads a monthly sales report PDF for the given reference month.
+ * Covers every sale in the calendar month (by createdAt), independent of cash closures,
+ * with KPIs, payment breakdown, day-by-day totals, top products and the full sales list.
+ *
+ * @param allSales All sale movements (type 'sale') from the database.
+ * @param reference Any date inside the target month (defaults to the current month).
+ */
+export function generateMonthlyReportPDF(
+  allSales: Movement[],
+  reference: Date = new Date()
+): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+  const pageWidth = doc.internal.pageSize.getWidth()
+
+  const monthStart = new Date(reference.getFullYear(), reference.getMonth(), 1)
+  const monthEnd = new Date(reference.getFullYear(), reference.getMonth() + 1, 1)
+  const monthLabel = new Intl.DateTimeFormat('pt-BR', {
+    month: 'long',
+    year: 'numeric',
+  }).format(monthStart)
+  const monthTitle = monthLabel.charAt(0).toUpperCase() + monthLabel.slice(1)
+
+  const items = flattenSalesForExport(allSales).filter((m) => {
+    if (m.type !== 'sale') return false
+    const t = new Date(m.createdAt).getTime()
+    return t >= monthStart.getTime() && t < monthEnd.getTime()
+  })
+
+  const totalRevenue = items.reduce((s, m) => s + Number(m.total), 0)
+  const totalReceived = items.reduce((s, m) => s + Number(m.amountPaid || 0), 0)
+  const totalPending = totalRevenue - totalReceived
+  const itemsSold = items.reduce((s, m) => s + m.quantity, 0)
+
+  const saleGroups = new Set<string>()
+  for (const m of items) saleGroups.add(m.saleGroupId || `single-${m.id}`)
+  const salesCount = saleGroups.size
+  const averageTicket = salesCount > 0 ? totalRevenue / salesCount : 0
+
+  const payment: Record<string, number> = { Pix: 0, 'Cartão': 0, Dinheiro: 0 }
+  for (const m of items) {
+    if (payment[m.paymentMethod] !== undefined) payment[m.paymentMethod] += Number(m.total)
+  }
+
+  // --- HEADER ---
+  doc.setFillColor(...PURPLE)
+  doc.rect(0, 0, pageWidth, 38, 'F')
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(20)
+  doc.setTextColor(...WHITE)
+  doc.text('AMÔFIT', 14, 18)
+  doc.setFontSize(10)
+  doc.setFont('helvetica', 'normal')
+  doc.text(`RELATÓRIO MENSAL DE VENDAS — ${monthTitle.toUpperCase()}`, 14, 26)
+  doc.setFontSize(8)
+  doc.setTextColor(230, 220, 250)
+  doc.text(`Emitido em: ${formatFullDate(new Date())}`, pageWidth - 14, 26, { align: 'right' })
+
+  let yPos = 48
+
+  const addSectionHeader = (title: string, y: number): number => {
+    doc.setFillColor(...PURPLE_LIGHT)
+    doc.roundedRect(14, y - 4, pageWidth - 28, 9, 2, 2, 'F')
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(10)
+    doc.setTextColor(...PURPLE)
+    doc.text(title.toUpperCase(), 18, y + 2)
+    return y + 10
+  }
+
+  // --- 1. KPIs DO MÊS ---
+  yPos = addSectionHeader(`1. Resumo do mes (${monthTitle})`, yPos)
+  autoTable(doc, {
+    startY: yPos,
+    head: [['Indicador', 'Valor']],
+    body: [
+      ['Total Faturado no Mês', formatBRL(totalRevenue)],
+      ['Total Recebido', formatBRL(totalReceived)],
+      ['Total Pendente (Fiados)', formatBRL(totalPending)],
+      ['Quantidade de Vendas', `${salesCount} vendas`],
+      ['Total de Peças Vendidas', `${itemsSold} peças`],
+      ['Ticket Médio por Venda', formatBRL(averageTicket)],
+    ],
+    theme: 'grid',
+    margin: { left: 14, right: 14 },
+    headStyles: { fillColor: PURPLE, textColor: WHITE, fontStyle: 'bold', fontSize: 8.5 },
+    bodyStyles: { fontSize: 8.5, textColor: DARK },
+    alternateRowStyles: { fillColor: [250, 246, 255] },
+    columnStyles: { 0: { fontStyle: 'bold', cellWidth: 90 }, 1: { halign: 'right', fontStyle: 'bold' } },
+  })
+  yPos = (doc as any).lastAutoTable.finalY + 8
+
+  // --- 2. DIVISÃO POR PAGAMENTO ---
+  yPos = addSectionHeader('2. Divisao por forma de pagamento', yPos)
+  autoTable(doc, {
+    startY: yPos,
+    head: [['Forma de Pagamento', 'Total', '% do Faturamento']],
+    body: [
+      ['Pix', formatBRL(payment.Pix), totalRevenue > 0 ? `${((payment.Pix / totalRevenue) * 100).toFixed(1)}%` : '0%'],
+      ['Cartão', formatBRL(payment['Cartão']), totalRevenue > 0 ? `${((payment['Cartão'] / totalRevenue) * 100).toFixed(1)}%` : '0%'],
+      ['Dinheiro', formatBRL(payment.Dinheiro), totalRevenue > 0 ? `${((payment.Dinheiro / totalRevenue) * 100).toFixed(1)}%` : '0%'],
+    ],
+    theme: 'grid',
+    margin: { left: 14, right: 14 },
+    headStyles: { fillColor: PURPLE, textColor: WHITE, fontStyle: 'bold', fontSize: 8.5 },
+    bodyStyles: { fontSize: 8.5, textColor: DARK },
+    alternateRowStyles: { fillColor: [250, 246, 255] },
+    columnStyles: { 0: { fontStyle: 'bold' }, 1: { halign: 'right' }, 2: { halign: 'right' } },
+  })
+  yPos = (doc as any).lastAutoTable.finalY + 8
+
+  // --- 3. VENDAS POR DIA ---
+  const byDay = new Map<string, { revenue: number; qty: number }>()
+  for (const m of items) {
+    const key = formatShortDate(m.createdAt)
+    const entry = byDay.get(key) || { revenue: 0, qty: 0 }
+    entry.revenue += Number(m.total)
+    entry.qty += m.quantity
+    byDay.set(key, entry)
+  }
+  const dayRows = Array.from(byDay.entries())
+    .sort((a, b) => {
+      const [da] = a[0].split('/')
+      const [dbb] = b[0].split('/')
+      return Number(da) - Number(dbb)
+    })
+    .map(([day, d]) => [day, `${d.qty} peças`, formatBRL(d.revenue)])
+
+  if (yPos > 220) {
+    doc.addPage()
+    yPos = 20
+  }
+  yPos = addSectionHeader('3. Vendas por dia', yPos)
+  autoTable(doc, {
+    startY: yPos,
+    head: [['Dia', 'Peças', 'Faturamento']],
+    body: dayRows.length > 0 ? dayRows : [['—', '0 peças', formatBRL(0)]],
+    theme: 'striped',
+    margin: { left: 14, right: 14 },
+    headStyles: { fillColor: PURPLE, textColor: WHITE, fontStyle: 'bold', fontSize: 8 },
+    bodyStyles: { fontSize: 7.5, textColor: DARK },
+    alternateRowStyles: { fillColor: [250, 246, 255] },
+    columnStyles: { 0: { cellWidth: 40 }, 1: { halign: 'center' }, 2: { halign: 'right', fontStyle: 'bold' } },
+  })
+  yPos = (doc as any).lastAutoTable.finalY + 8
+
+  // --- 4. PRODUTOS MAIS VENDIDOS ---
+  const productCounts: Record<string, { qty: number; revenue: number }> = {}
+  for (const m of items) {
+    const e = productCounts[m.productName] || { qty: 0, revenue: 0 }
+    e.qty += m.quantity
+    e.revenue += Number(m.total)
+    productCounts[m.productName] = e
+  }
+  const topRows = Object.entries(productCounts)
+    .sort((a, b) => b[1].qty - a[1].qty)
+    .slice(0, 10)
+    .map(([name, d]) => [name, `${d.qty} un.`, formatBRL(d.revenue)])
+
+  if (yPos > 220) {
+    doc.addPage()
+    yPos = 20
+  }
+  yPos = addSectionHeader('4. Produtos mais vendidos no mes', yPos)
+  autoTable(doc, {
+    startY: yPos,
+    head: [['Produto', 'Qtd Vendida', 'Faturamento']],
+    body: topRows.length > 0 ? topRows : [['—', '0 un.', formatBRL(0)]],
+    theme: 'striped',
+    margin: { left: 14, right: 14 },
+    headStyles: { fillColor: PURPLE, textColor: WHITE, fontStyle: 'bold', fontSize: 8 },
+    bodyStyles: { fontSize: 7.5, textColor: DARK },
+    alternateRowStyles: { fillColor: [250, 246, 255] },
+    columnStyles: { 0: { cellWidth: 100 }, 1: { halign: 'center' }, 2: { halign: 'right', fontStyle: 'bold' } },
+  })
+  yPos = (doc as any).lastAutoTable.finalY + 8
+
+  // --- 5. HISTÓRICO DE VENDAS DO MÊS ---
+  if (yPos > 220) {
+    doc.addPage()
+    yPos = 20
+  }
+  yPos = addSectionHeader('5. Historico de vendas do mes', yPos)
+  const salesRows = items
+    .slice()
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+    .map((item) => [
+      formatShortDate(item.createdAt),
+      item.customerName || '—',
+      item.productName,
+      item.size,
+      String(item.quantity),
+      formatBRL(Number(item.total)),
+      item.paymentMethod,
+      item.paymentStatus === 'pending' ? 'Pendente' : 'Pago',
+    ])
+  autoTable(doc, {
+    startY: yPos,
+    head: [['Data', 'Cliente', 'Produto', 'Tam', 'Qtd', 'Total', 'Pagto', 'Status']],
+    body: salesRows.length > 0 ? salesRows : [['—', '—', 'Sem vendas no mês', '—', '0', formatBRL(0), '—', '—']],
+    theme: 'striped',
+    margin: { left: 14, right: 14 },
+    headStyles: { fillColor: PURPLE, textColor: WHITE, fontStyle: 'bold', fontSize: 8 },
+    bodyStyles: { fontSize: 7.5, textColor: DARK },
+    alternateRowStyles: { fillColor: [250, 246, 255] },
+    columnStyles: {
+      0: { cellWidth: 22 },
+      1: { cellWidth: 28 },
+      2: { cellWidth: 44 },
+      3: { cellWidth: 12, halign: 'center' },
+      4: { cellWidth: 10, halign: 'center' },
+      5: { cellWidth: 24, halign: 'right' },
+      6: { cellWidth: 24, halign: 'center' },
+      7: { cellWidth: 18, halign: 'center' },
+    },
+    didParseCell: (data) => {
+      if (data.section === 'body' && data.column.index === 7) {
+        const val = data.cell.raw as string
+        if (val === 'Pendente') {
+          data.cell.styles.textColor = [180, 80, 0]
+          data.cell.styles.fontStyle = 'bold'
+        } else if (val === 'Pago') {
+          data.cell.styles.textColor = [0, 130, 70]
+        }
+      }
+    },
+  })
+  yPos = (doc as any).lastAutoTable.finalY + 4
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(8.5)
+  doc.setTextColor(...PURPLE)
+  doc.text(
+    `TOTAL DO MÊS: ${salesCount} vendas | FATURAMENTO: ${formatBRL(totalRevenue)}`,
+    pageWidth - 14,
+    yPos,
+    { align: 'right' }
+  )
+
+  const totalPages = doc.getNumberOfPages()
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7)
+    doc.setTextColor(...GRAY)
+    doc.text(
+      `AMÔFIT — SE AME. SE MOVA. — Relatório Mensal — Página ${i} de ${totalPages}`,
+      pageWidth / 2,
+      doc.internal.pageSize.getHeight() - 7,
+      { align: 'center' }
+    )
+  }
+
+  const slug = `${monthStart.getFullYear()}-${String(monthStart.getMonth() + 1).padStart(2, '0')}`
+  doc.save(`relatorio_mensal_amofit_${slug}.pdf`)
+}

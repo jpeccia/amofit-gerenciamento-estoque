@@ -26,7 +26,7 @@ import {
 import { formatBRL, formatDateTime, type Movement, type Product } from '@/lib/constants'
 import { formatWhatsAppDebtReminder } from '@/lib/pix-config'
 import { Button } from '@/components/ui/button'
-import { generateReportPDF } from '@/components/report-generator'
+import { generateReportPDF, generateMonthlyReportPDF } from '@/components/report-generator'
 import { toast } from 'sonner'
 
 /**
@@ -329,18 +329,32 @@ export function Insights({
           </div>
         </div>
 
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            generateReportPDF(movements, products)
-            toast.success('Relatório executivo PDF gerado!')
-          }}
-          className="border-primary/30 text-primary hover:bg-primary/10 gap-1.5 h-9 rounded-xl font-bold cursor-pointer self-start sm:self-auto shrink-0"
-        >
-          <FileText className="h-4 w-4" />
-          <span>Baixar Relatório PDF</span>
-        </Button>
+        <div className="flex flex-wrap gap-2 self-start sm:self-auto shrink-0">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              generateMonthlyReportPDF(movements)
+              toast.success('Relatório do mês gerado!')
+            }}
+            className="border-brand-purple/30 text-brand-purple hover:bg-brand-purple/10 gap-1.5 h-9 rounded-xl font-bold cursor-pointer"
+          >
+            <FileText className="h-4 w-4" />
+            <span>Relatório do Mês (PDF)</span>
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              generateReportPDF(movements, products)
+              toast.success('Relatório executivo PDF gerado!')
+            }}
+            className="border-primary/30 text-primary hover:bg-primary/10 gap-1.5 h-9 rounded-xl font-bold cursor-pointer"
+          >
+            <FileText className="h-4 w-4" />
+            <span>Relatório Geral (PDF)</span>
+          </Button>
+        </div>
       </div>
 
       {/* Tabs */}
