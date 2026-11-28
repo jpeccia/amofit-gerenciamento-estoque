@@ -8,9 +8,10 @@ import {
   Receipt,
   QrCode,
   LogOut,
+  BarChart3,
 } from 'lucide-react'
 
-export type HomeSection = 'resumo' | 'vendas' | 'estoque' | 'fiados' | 'caixa'
+export type HomeSection = 'resumo' | 'vendas' | 'estoque' | 'fiados' | 'caixa' | 'relatorios'
 
 interface NavHandlers {
   active: HomeSection
@@ -19,6 +20,7 @@ interface NavHandlers {
   onEstoque: () => void
   onFiados: () => void
   onCaixa: () => void
+  onRelatorios: () => void
 }
 
 const ITEMS: { key: HomeSection; label: string; icon: typeof Home }[] = [
@@ -27,6 +29,7 @@ const ITEMS: { key: HomeSection; label: string; icon: typeof Home }[] = [
   { key: 'estoque', label: 'Estoque', icon: Package },
   { key: 'fiados', label: 'Fiados', icon: Wallet },
   { key: 'caixa', label: 'Caixa', icon: Receipt },
+  { key: 'relatorios', label: 'Relatórios', icon: BarChart3 },
 ]
 
 function handlerFor(h: NavHandlers, key: HomeSection) {
@@ -34,6 +37,7 @@ function handlerFor(h: NavHandlers, key: HomeSection) {
   if (key === 'estoque') return h.onEstoque
   if (key === 'fiados') return h.onFiados
   if (key === 'caixa') return h.onCaixa
+  if (key === 'relatorios') return h.onRelatorios
   return h.onResumo
 }
 
@@ -147,16 +151,6 @@ export function HomeBottomNav({ h }: { h: NavHandlers }) {
       </button>
       <button
         type="button"
-        onClick={h.onFiados}
-        className={`flex flex-col items-center gap-1 rounded-xl py-1 text-[10px] font-bold ${
-          h.active === 'fiados' ? 'text-brand-purple' : 'text-muted-foreground'
-        }`}
-      >
-        <Wallet className="h-5 w-5" />
-        Fiados
-      </button>
-      <button
-        type="button"
         onClick={h.onCaixa}
         className={`flex flex-col items-center gap-1 rounded-xl py-1 text-[10px] font-bold ${
           h.active === 'caixa' ? 'text-brand-purple' : 'text-muted-foreground'
@@ -164,6 +158,16 @@ export function HomeBottomNav({ h }: { h: NavHandlers }) {
       >
         <Receipt className="h-5 w-5" />
         Caixa
+      </button>
+      <button
+        type="button"
+        onClick={h.onRelatorios}
+        className={`flex flex-col items-center gap-1 rounded-xl py-1 text-[10px] font-bold ${
+          h.active === 'relatorios' ? 'text-brand-purple' : 'text-muted-foreground'
+        }`}
+      >
+        <BarChart3 className="h-5 w-5" />
+        Relatórios
       </button>
     </nav>
   )

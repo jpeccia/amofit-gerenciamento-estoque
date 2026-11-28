@@ -20,7 +20,7 @@ import {
 import { authClient } from '@/lib/auth-client'
 import { StockList } from '@/components/stock-list'
 import { RecentMovements } from '@/components/recent-movements'
-import { Insights } from '@/components/insights'
+import { ReportsAnalysis } from '@/components/reports-analysis'
 import { RecentHistory } from '@/components/recent-history'
 import { SaleDialog } from '@/components/sale-dialog'
 import { ReturnDialog } from '@/components/return-dialog'
@@ -295,6 +295,8 @@ export function Dashboard({
     onEstoque: () => setProductsListOpen(true),
     onFiados: () => setSalesHistoryOpen(true),
     onCaixa: () => setCashRegisterOpen(true),
+    onRelatorios: () =>
+      document.getElementById('relatorios')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
   }
 
   // Valores do resumo conforme o período escolhido (Hoje / Mês / Geral)
@@ -546,7 +548,13 @@ export function Dashboard({
           </section>
 
           {/* INSIGHTS (mais para cima, antes das listas operacionais) */}
-          <Insights products={products} movements={allSales} returns={allReturns} />
+          <ReportsAnalysis
+            products={products}
+            sales={allSales}
+            returns={allReturns}
+            onOpenFiados={() => setSalesHistoryOpen(true)}
+            onOpenProducts={() => setProductsListOpen(true)}
+          />
 
           {/* LISTAS */}
           <RecentHistory

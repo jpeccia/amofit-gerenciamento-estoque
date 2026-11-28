@@ -3,6 +3,7 @@
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { formatBRL, type Movement, type Product, type CashClosure } from '@/lib/constants'
+import type { AnalysisReport } from '@/lib/analytics'
 
 /**
  * Formats a Date to a full Brazilian date/time string.
@@ -1176,4 +1177,279 @@ export function generateMonthlyReportPDF(
 
   const slug = `${monthStart.getFullYear()}-${String(monthStart.getMonth() + 1).padStart(2, '0')}`
   doc.save(`relatorio_mensal_amofit_${slug}.pdf`)
+}
+
+/** File-name friendly slug from a period title ("Novembro de 2026 (até 27/11)" -> "novembro-de-2026-ate-27-11"). */
+function periodSlug(title: string): string {
+  return title
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+/**
+ * Generates the PDF of the "Relatórios e análise" screen for the selected period:
+ * the same KPIs, comparison, chart buckets, top products, payments and open fiados,
+ * plus the list of sales of the period.
+ *
+ * @param report The analysis computed for the screen.
+ */
+export function generateAnalysisPDF(report: AnalysisReport): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+  const pageWidth = doc.internal.pageSize.getWidth()
+  const hasCompare = report.compareLabel !== null
+
+  doc.setFillColor(...PURPLE)
+  doc.rect(0, 0, pageWidth, 38, 'F')
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(20)
+  doc.setTextColor(...WHITE)
+  doc.text('AMÔFIT', 14, 18)
+  doc.setFontSize(10)
+  doc.setFont('helvetica', 'normal')
+  doc.text(`RELATÓRIO DE VENDAS — ${report.periodTitle.toUpperCase()}`, 14, 26)
+  doc.setFontSize(8)
+  doc.setTextColor(230, 220, 250)
+  doc.text(
+    hasCompare ? `Comparado com: ${report.compareLabel}` : 'Sem comparação',
+    14,
+    32
+  )
+  doc.text(`Emitido em: ${formatFullDate(new Date())}`, pageWidth - 14, 26, { align: 'right' })
+
+  let yPos = 48
+  const section = (title: string) => {
+    if (yPos > 235) {
+      doc.addPage()
+      yPos = 20
+    }
+    doc.setFillColor(...PURPLE_LIGHT)
+    doc.roundedRect(14, yPos - 4, pageWidth - 28, 9, 2, 2, 'F')
+    doc.setFont('helvetica', 'bold')
+    doc.setFontSize(10)
+    doc.setTextColor(...PURPLE)
+    doc.text(title.toUpperCase(), 18, yPos + 2)
+    yPos += 10
+  }
+  const after = (gap = 8) => {
+    yPos = (doc as any).lastAutoTable.finalY + gap
+  }
+  const baseTable = {
+    theme: 'grid' as const,
+    margin: { left: 14, right: 14 },
+    headStyles: { fillColor: PURPLE, textColor: WHITE, fontStyle: 'bold' as const, fontSize: 8.5 },
+    bodyStyles: { fontSize: 8.5, textColor: DARK },
+    alternateRowStyles: { fillColor: [250, 246, 255] as [number, number, number] },
+  }
+
+  // 1. Números principais
+  section('1. Numeros do periodo')
+  autoTable(doc, {
+    ...baseTable,
+    startY: yPos,
+    head: [hasCompare ? ['Indicador', 'Valor', `Variacao vs ${report.compareLabel}`] : ['Indicador', 'Valor']],
+    body: report.kpis.map((k) => (hasCompare ? [k.label, k.value, k.delta ?? '—'] : [k.label, k.value])),
+    columnStyles: { 0: { fontStyle: 'bold', cellWidth: 70 }, 1: { halign: 'right', fontStyle: 'bold' }, 2: { halign: 'right' } },
+  })
+  after()
+
+  // 2. Vendas ao longo do período
+  section('2. Vendas ao longo do periodo')
+  autoTable(doc, {
+    ...baseTable,
+    theme: 'striped',
+    startY: yPos,
+    head: [hasCompare ? ['Trecho', 'Periodo atual', report.compareLabel ?? '', 'Variacao'] : ['Trecho', 'Vendas']],
+    body: report.buckets.map((b) => {
+      if (!hasCompare) return [b.label, formatBRL(b.cur)]
+      const prev = b.prev ?? 0
+      const delta = prev > 0 ? `${(((b.cur - prev) / prev) * 100).toFixed(1).replace('.', ',')}%` : '—'
+      return [b.label, formatBRL(b.cur), formatBRL(prev), delta]
+    }),
+    columnStyles: { 1: { halign: 'right', fontStyle: 'bold' }, 2: { halign: 'right' }, 3: { halign: 'right' } },
+  })
+  after()
+
+  // 3. Mais vendidos
+  section('3. Mais vendidos')
+  autoTable(doc, {
+    ...baseTable,
+    theme: 'striped',
+    startY: yPos,
+    head: [['#', 'Produto', 'Pecas', 'Faturamento']],
+    body:
+      report.top.length > 0
+        ? report.top.map((t, i) => [String(i + 1), t.name, `${t.qty} un.`, formatBRL(t.revenue)])
+        : [['—', 'Sem vendas no periodo', '0', formatBRL(0)]],
+    columnStyles: { 0: { cellWidth: 10, halign: 'center' }, 2: { halign: 'center' }, 3: { halign: 'right', fontStyle: 'bold' } },
+  })
+  after()
+
+  // 4. Formas de pagamento
+  section('4. Formas de pagamento')
+  autoTable(doc, {
+    ...baseTable,
+    startY: yPos,
+    head: [['Forma', 'Total', '% do faturamento']],
+    body: report.payments.map((p) => [p.method, formatBRL(p.value), `${p.pct.toFixed(1).replace('.', ',')}%`]),
+    columnStyles: { 0: { fontStyle: 'bold' }, 1: { halign: 'right' }, 2: { halign: 'right' } },
+  })
+  after()
+
+  // 5. Fiados em aberto (todos, não só do período)
+  section('5. Fiados em aberto (todos, nao so do periodo)')
+  autoTable(doc, {
+    ...baseTable,
+    theme: 'striped',
+    startY: yPos,
+    head: [['Cliente', 'Em aberto desde', 'Valor em aberto']],
+    headStyles: { ...baseTable.headStyles, fillColor: AMBER },
+    body:
+      report.fiados.rows.length > 0
+        ? report.fiados.rows.map((r) => [r.name, formatShortDate(r.since), formatBRL(r.remaining)])
+        : [['Nenhum fiado em aberto', '—', formatBRL(0)]],
+    columnStyles: { 2: { halign: 'right', fontStyle: 'bold', textColor: [180, 80, 0] } },
+  })
+  after(4)
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(8.5)
+  doc.setTextColor(180, 80, 0)
+  doc.text(
+    `TOTAL A RECEBER: ${formatBRL(report.fiados.total)} (${report.fiados.clients} clientes)`,
+    pageWidth - 14,
+    yPos,
+    { align: 'right' }
+  )
+  yPos += 10
+
+  // 6. Lista de vendas do período
+  section('6. Vendas do periodo')
+  const rows = report.sales
+    .filter((s) => s.type === 'sale')
+    .slice()
+    .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime())
+    .map((s) => [
+      formatShortDate(s.createdAt),
+      s.customerName || '—',
+      s.productName,
+      s.size,
+      s.color || '—',
+      String(s.quantity),
+      formatBRL(Number(s.total)),
+      s.paymentMethod,
+      s.paymentStatus === 'pending' ? 'Pendente' : 'Pago',
+    ])
+  autoTable(doc, {
+    ...baseTable,
+    theme: 'striped',
+    startY: yPos,
+    head: [['Data', 'Cliente', 'Produto', 'Tam', 'Cor', 'Qtd', 'Total', 'Pagto', 'Status']],
+    body: rows.length > 0 ? rows : [['—', '—', 'Sem vendas no periodo', '—', '—', '0', formatBRL(0), '—', '—']],
+    bodyStyles: { fontSize: 7.5, textColor: DARK },
+    headStyles: { ...baseTable.headStyles, fontSize: 8 },
+    columnStyles: {
+      0: { cellWidth: 20 },
+      1: { cellWidth: 24 },
+      2: { cellWidth: 38 },
+      3: { cellWidth: 10, halign: 'center' },
+      4: { cellWidth: 18 },
+      5: { cellWidth: 10, halign: 'center' },
+      6: { cellWidth: 22, halign: 'right' },
+      7: { cellWidth: 20, halign: 'center' },
+      8: { cellWidth: 20, halign: 'center' },
+    },
+  })
+
+  const totalPages = doc.getNumberOfPages()
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7)
+    doc.setTextColor(...GRAY)
+    doc.text(
+      `AMÔFIT — SE AME. SE MOVA. — ${report.periodTitle} — Página ${i} de ${totalPages}`,
+      pageWidth / 2,
+      doc.internal.pageSize.getHeight() - 7,
+      { align: 'center' }
+    )
+  }
+
+  doc.save(`relatorio_amofit_${periodSlug(report.periodTitle)}.pdf`)
+}
+
+/**
+ * Generates a CSV (Excel-friendly, ";" separated) with the same numbers as the screen
+ * for the selected period, followed by every sale of the period.
+ *
+ * @param report The analysis computed for the screen.
+ */
+export function generateAnalysisCSV(report: AnalysisReport): void {
+  const lines: string[] = []
+  const add = (cols: string[]) => lines.push(cols.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(';'))
+  const hasCompare = report.compareLabel !== null
+
+  add([`AMÔFIT — Relatório de vendas — ${report.periodTitle}`])
+  add([`Gerado em: ${formatFullDate(new Date())}`])
+  if (hasCompare) add([`Comparado com: ${report.compareLabel}`])
+  lines.push('')
+
+  add(['═══ NÚMEROS DO PERÍODO ═══'])
+  add(hasCompare ? ['Indicador', 'Valor', 'Variação'] : ['Indicador', 'Valor'])
+  for (const k of report.kpis) add(hasCompare ? [k.label, k.value, k.delta ?? '—'] : [k.label, k.value])
+  lines.push('')
+
+  add(['═══ VENDAS AO LONGO DO PERÍODO ═══'])
+  add(hasCompare ? ['Trecho', 'Período atual (R$)', `${report.compareLabel} (R$)`] : ['Trecho', 'Vendas (R$)'])
+  for (const b of report.buckets) add(hasCompare ? [b.label, csvMoney(b.cur), csvMoney(b.prev ?? 0)] : [b.label, csvMoney(b.cur)])
+  lines.push('')
+
+  add(['═══ MAIS VENDIDOS ═══'])
+  add(['Produto', 'Peças', 'Faturamento (R$)'])
+  for (const t of report.top) add([t.name, String(t.qty), csvMoney(t.revenue)])
+  lines.push('')
+
+  add(['═══ FORMAS DE PAGAMENTO ═══'])
+  add(['Forma', 'Total (R$)', '%'])
+  for (const p of report.payments) add([p.method, csvMoney(p.value), p.pct.toFixed(1).replace('.', ',')])
+  lines.push('')
+
+  add(['═══ FIADOS EM ABERTO (TODOS) ═══'])
+  add(['Cliente', 'Em aberto desde', 'Valor em aberto (R$)'])
+  for (const r of report.fiados.rows) add([r.name, formatShortDate(r.since), csvMoney(r.remaining)])
+  add(['TOTAL', '', csvMoney(report.fiados.total)])
+  lines.push('')
+
+  add(['═══ VENDAS DO PERÍODO ═══'])
+  add(['Data', 'Cliente', 'Ref / SKU', 'Produto', 'Categoria', 'Tamanho', 'Cor', 'Qtd', 'Valor Unit. (R$)', 'Total (R$)', 'Pago (R$)', 'Método', 'Parcelas', 'Status'])
+  for (const s of report.sales) {
+    if (s.type !== 'sale') continue
+    add([
+      formatFullDate(s.createdAt),
+      s.customerName || '—',
+      s.sku || '—',
+      s.productName,
+      s.category,
+      s.size,
+      s.color || '—',
+      String(s.quantity),
+      csvMoney(Number(s.unitPrice)),
+      csvMoney(Number(s.total)),
+      csvMoney(Number(s.amountPaid || 0)),
+      s.paymentMethod,
+      String(s.installments || 1),
+      s.paymentStatus === 'pending' ? 'Pendente' : 'Pago',
+    ])
+  }
+
+  const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.setAttribute('href', url)
+  link.setAttribute('download', `relatorio_amofit_${periodSlug(report.periodTitle)}.csv`)
+  document.body.appendChild(link)
+  link.click()
+  document.body.removeChild(link)
+  URL.revokeObjectURL(url)
 }
