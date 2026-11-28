@@ -48,3 +48,11 @@ export function parseMoneyBR(value: string): number {
 
 /** Nome gravado no caixa que abriu sozinho na 1a venda (a tela do Caixa mostra um aviso). */
 export const AUTO_OPENED_BY = 'Automático (1ª venda do dia)'
+
+/** Observação gravada no fechamento automático (caixa esquecido aberto de um dia anterior). */
+export const AUTO_CLOSED_NOTE = 'Fechado automaticamente: ninguém fechou o caixa no dia.'
+
+/** O fechamento foi feito sozinho (sem contagem da gaveta)? */
+export function isAutoClosed(c: { notes?: string | null }): boolean {
+  return !!c.notes && c.notes.startsWith(AUTO_CLOSED_NOTE)
+}

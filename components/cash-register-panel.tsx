@@ -22,7 +22,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { formatBRL, type CashClosure, type Movement, type Summary } from '@/lib/constants'
 import { getStorePixConfig } from '@/lib/pix-config'
-import { AUTO_OPENED_BY, BILLS, cashDifference, countTotal, parseMoneyBR, round2 } from '@/lib/cash-math'
+import { AUTO_OPENED_BY, BILLS, cashDifference, countTotal, isAutoClosed, parseMoneyBR, round2 } from '@/lib/cash-math'
 import { generateCashClosurePDF } from '@/components/report-generator'
 import {
   openCashSession,
@@ -736,6 +736,10 @@ export function CashRegisterPanel({
               {d !== null ? (
                 <span className={`shrink-0 text-xs font-extrabold ${Math.abs(d) < 0.005 ? 'text-emerald-600 dark:text-emerald-400' : 'text-destructive'}`}>
                   {Math.abs(d) < 0.005 ? '✓ conferiu' : `${d < 0 ? 'falta' : 'sobra'} ${formatBRL(Math.abs(d))}`}
+                </span>
+              ) : isAutoClosed(c) ? (
+                <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                  fechou sozinho · sem contagem
                 </span>
               ) : (
                 <span className="shrink-0 text-[11px] text-muted-foreground">sem contagem</span>

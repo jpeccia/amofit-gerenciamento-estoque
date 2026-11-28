@@ -635,7 +635,9 @@ export function generateCashClosurePDF(closure: CashClosure): void {
   let yPos = 44
 
   // Fechamentos do caixa novo têm contagem da gaveta; os antigos mantêm o resumo de antes
-  const isNewCash = closure.countedCash != null
+  // (fechamento automático: tem o que deveria ter na gaveta, mas ninguém contou)
+  const notCounted = closure.countedCash == null
+  const isNewCash = !notCounted || closure.expectedCash != null
   const summaryData = isNewCash
     ? [
         ['Vendas do Dia', formatBRL(Number(closure.totalSales))],
@@ -680,8 +682,11 @@ export function generateCashClosurePDF(closure: CashClosure): void {
 
   if (isNewCash) {
     const diff = Number(closure.cashDifference ?? 0)
-    const diffText =
-      Math.abs(diff) < 0.005 ? 'Conferiu' : `${diff < 0 ? 'Falta' : 'Sobra'} ${formatBRL(Math.abs(diff))}`
+    const diffText = notCounted
+      ? 'Sem contagem'
+      : Math.abs(diff) < 0.005
+        ? 'Conferiu'
+        : `${diff < 0 ? 'Falta' : 'Sobra'} ${formatBRL(Math.abs(diff))}`
     autoTable(doc, {
       startY: (doc as any).lastAutoTable.finalY + 8,
       head: [['Conferência da Gaveta', 'Valor']],
@@ -691,7 +696,7 @@ export function generateCashClosurePDF(closure: CashClosure): void {
         ['+ Dinheiro colocado na gaveta', formatBRL(Number(closure.cashIn ?? 0))],
         ['- Dinheiro retirado da gaveta', `- ${formatBRL(Number(closure.cashOut ?? 0))}`],
         ['Deveria ter na gaveta', formatBRL(Number(closure.expectedCash ?? 0))],
-        ['Contado na gaveta', formatBRL(Number(closure.countedCash ?? 0))],
+        ['Contado na gaveta', notCounted ? 'Não contado (fechou sozinho)' : formatBRL(Number(closure.countedCash ?? 0))],
         ['Diferença', diffText],
       ],
       theme: 'grid',
@@ -700,7 +705,7 @@ export function generateCashClosurePDF(closure: CashClosure): void {
       bodyStyles: { fontSize: 8.5, textColor: DARK },
       columnStyles: { 0: { fontStyle: 'bold', cellWidth: 90 }, 1: { halign: 'right', fontStyle: 'bold' } },
       didParseCell: (data) => {
-        if (data.section === 'body' && data.row.index === 6 && Math.abs(diff) >= 0.005) {
+        if (data.section === 'body' && data.row.index === 6 && !notCounted && Math.abs(diff) >= 0.005) {
           data.cell.styles.textColor = [190, 40, 40]
         }
       },

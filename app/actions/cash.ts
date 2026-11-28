@@ -9,6 +9,7 @@ import { cashClosures, cashMovements, cashSessions, products, salePayments, sale
 import { startOfDayBR } from '@/lib/br-time'
 import { computeMetricsFromMovements } from '@/lib/sales-metrics'
 import { cashDifference, expectedCash, round2 } from '@/lib/cash-math'
+import { autoCloseStaleSession } from '@/lib/cash-autoclose'
 import type { CashClosure } from '@/lib/constants'
 
 async function getUser() {
@@ -80,6 +81,9 @@ export async function getCashState(): Promise<CashState> {
     const ready = await cashSchemaReady
     if (!ready) return EMPTY_STATE(today)
 
+    // Caixa esquecido aberto de um dia anterior: fecha sozinho (23:59 daquele dia)
+    await autoCloseStaleSession(user.id)
+
     const open = await findOpenSession(user.id)
     const dayStart = open ? startOfDayBR(open.openedAt) : today
 
@@ -105,7 +109,7 @@ export async function getCashState(): Promise<CashState> {
         ? db.select().from(cashMovements).where(eq(cashMovements.sessionId, open.id)).orderBy(cashMovements.createdAt)
         : Promise.resolve([]),
       db
-        .select({ countedCash: cashClosures.countedCash })
+        .select({ countedCash: cashClosures.countedCash, expectedCash: cashClosures.expectedCash })
         .from(cashClosures)
         .where(eq(cashClosures.userId, user.id))
         .orderBy(desc(cashClosures.closedAt))
@@ -155,7 +159,8 @@ export async function getCashState(): Promise<CashState> {
     const cashIn = round2(moves.filter((m) => m.type === 'colocar').reduce((s, m) => s + m.amount, 0))
     const cashOut = round2(moves.filter((m) => m.type === 'retirar').reduce((s, m) => s + m.amount, 0))
     const opening = open ? Number(open.openingAmount) : 0
-    const counted = lastClosure[0]?.countedCash
+    // Sugestão de fundo: o que foi contado (ou o que deveria ter, se o último fechou sozinho)
+    const counted = lastClosure[0]?.countedCash ?? lastClosure[0]?.expectedCash
 
     return {
       available: true,

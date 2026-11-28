@@ -10,6 +10,7 @@ import { db, cashSchemaReady } from '@/lib/db'
 import { cashClosures, cashSessions, salePayments } from '@/lib/db/schema'
 import { startOfDayBR } from '@/lib/br-time'
 import { AUTO_OPENED_BY } from '@/lib/cash-math'
+import { autoCloseStaleSession } from '@/lib/cash-autoclose'
 
 
 /**
@@ -21,6 +22,8 @@ import { AUTO_OPENED_BY } from '@/lib/cash-math'
 export async function ensureCashSessionOpen(userId: string): Promise<void> {
   try {
     if (!(await cashSchemaReady)) return
+    // Caixa esquecido aberto de ontem: fecha sozinho antes de abrir o de hoje
+    await autoCloseStaleSession(userId)
     await db.transaction(async (tx) => {
       // Duas vendas ao mesmo tempo não abrem dois caixas
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'cash-open:' + userId}))`)
@@ -31,14 +34,16 @@ export async function ensureCashSessionOpen(userId: string): Promise<void> {
         .limit(1)
       if (open) return
       const [last] = await tx
-        .select({ countedCash: cashClosures.countedCash, closedAt: cashClosures.closedAt })
+        .select({ countedCash: cashClosures.countedCash, expectedCash: cashClosures.expectedCash, closedAt: cashClosures.closedAt })
         .from(cashClosures)
         .where(eq(cashClosures.userId, userId))
         .orderBy(desc(cashClosures.closedAt))
         .limit(1)
       // O caixa de hoje já foi fechado: não reabre sozinho (a conta do dia já foi conferida)
       if (last && last.closedAt.getTime() >= startOfDayBR().getTime()) return
-      const opening = last?.countedCash != null ? Number(last.countedCash) : 0
+      // Fundo = o que foi contado no último fechamento (ou o que deveria ter, se fechou sozinho)
+      const opening =
+        last?.countedCash != null ? Number(last.countedCash) : last?.expectedCash != null ? Number(last.expectedCash) : 0
       await tx.insert(cashSessions).values({
         userId,
         openingAmount: (Math.round(opening * 100) / 100).toFixed(2),
