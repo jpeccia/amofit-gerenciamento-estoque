@@ -97,7 +97,7 @@ export function Dashboard({
   const [pixConfigOpen, setPixConfigOpen] = useState(false)
   const [cashRegisterOpen, setCashRegisterOpen] = useState(false)
   const [showBalance, setShowBalance] = useState(true)
-  const [period, setPeriod] = useState<Period>('dia')
+  const [period, setPeriod] = useState<Period>('geral')
 
   useEffect(() => {
     try {
