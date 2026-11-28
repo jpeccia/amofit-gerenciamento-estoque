@@ -441,15 +441,15 @@ export function Insights({
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
               <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
                 <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Total Faturado</span>
-                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight break-words">{formatBRL(executiveMetrics.totalRev)}</span>
+                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight whitespace-nowrap">{formatBRL(executiveMetrics.totalRev)}</span>
               </div>
               <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
                 <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Recebido no Caixa</span>
-                <span className="font-heading text-base font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums leading-tight break-words">{formatBRL(executiveMetrics.totalRec)}</span>
+                <span className="font-heading text-base font-extrabold text-emerald-600 dark:text-emerald-400 tabular-nums leading-tight whitespace-nowrap">{formatBRL(executiveMetrics.totalRec)}</span>
               </div>
               <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
                 <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Pendente (Fiados)</span>
-                <span className="font-heading text-base font-extrabold text-amber-600 dark:text-amber-400 tabular-nums leading-tight break-words">{formatBRL(executiveMetrics.totalPend)}</span>
+                <span className="font-heading text-base font-extrabold text-amber-600 dark:text-amber-400 tabular-nums leading-tight whitespace-nowrap">{formatBRL(executiveMetrics.totalPend)}</span>
               </div>
               <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
                 <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Qtd. de Vendas</span>
@@ -461,15 +461,15 @@ export function Insights({
               </div>
               <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
                 <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Ticket Médio</span>
-                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight break-words">{formatBRL(executiveMetrics.avgTicket)}</span>
+                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight whitespace-nowrap">{formatBRL(executiveMetrics.avgTicket)}</span>
               </div>
               <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
                 <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Estoque (Venda)</span>
-                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight break-words">{formatBRL(executiveMetrics.totalStockVal)}</span>
+                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight whitespace-nowrap">{formatBRL(executiveMetrics.totalStockVal)}</span>
               </div>
               <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
                 <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Estoque (Custo)</span>
-                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight break-words">{formatBRL(executiveMetrics.totalStockCostVal)}</span>
+                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight whitespace-nowrap">{formatBRL(executiveMetrics.totalStockCostVal)}</span>
               </div>
               <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
                 <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Peças no Estoque</span>

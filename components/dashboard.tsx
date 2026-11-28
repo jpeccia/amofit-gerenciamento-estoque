@@ -43,7 +43,7 @@ import { createProduct, adjustStock, deleteProduct, updateProduct } from '@/app/
 import { formatBRL, type CashClosure, type Movement, type Product, type Summary } from '@/lib/constants'
 
 const BALANCE_KEY = 'amofit_show_balance'
-const LOW_STOCK_THRESHOLD = 3
+const LOW_STOCK_THRESHOLD = 1
 
 export interface MonthSummary {
   totalSales: number
@@ -86,6 +86,7 @@ export function Dashboard({
   const [pixConfigOpen, setPixConfigOpen] = useState(false)
   const [cashRegisterOpen, setCashRegisterOpen] = useState(false)
   const [showBalance, setShowBalance] = useState(true)
+  const [period, setPeriod] = useState<'dia' | 'mes'>('dia')
 
   useEffect(() => {
     try {
@@ -130,7 +131,8 @@ export function Dashboard({
   }, [allSales])
 
   const lowStock = useMemo(
-    () => products.filter((p) => p.quantity <= LOW_STOCK_THRESHOLD),
+    // "Acabando" = última peça em estoque (esgotados ficam de fora; aparecem na Reposição do Insights)
+    () => products.filter((p) => p.quantity > 0 && p.quantity <= LOW_STOCK_THRESHOLD),
     [products]
   )
 
@@ -368,50 +370,80 @@ export function Dashboard({
             <HomeMetaCard monthTotal={monthSummary.totalSales} isVisible={showBalance} />
           </div>
 
-          {/* INDICADORES DO DIA */}
-          <section className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="rounded-2xl border border-primary/15 bg-primary/5 p-4">
-              <div className="flex items-center gap-1.5">
-                <TrendingUp className="h-4 w-4 text-primary" />
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-primary">
-                  Vendas do dia
-                </span>
+          {/* INDICADORES (Hoje / Mês) */}
+          <section className="mt-4">
+            <div className="mb-2 flex items-center justify-between px-0.5">
+              <h2 className="font-heading text-sm font-extrabold">Resumo</h2>
+              <div className="inline-flex rounded-xl border border-border bg-muted p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPeriod('dia')}
+                  aria-pressed={period === 'dia'}
+                  className={`rounded-lg px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                    period === 'dia' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  Hoje
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPeriod('mes')}
+                  aria-pressed={period === 'mes'}
+                  className={`rounded-lg px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                    period === 'mes' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  Mês
+                </button>
               </div>
-              <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums">
-                {mask(summary.totalSales)}
-              </p>
-              <p className="text-[11px] font-medium text-muted-foreground">
-                {summary.countSales} {summary.countSales === 1 ? 'venda' : 'vendas'} · {summary.itemsSold}{' '}
-                {summary.itemsSold === 1 ? 'peça' : 'peças'}
-              </p>
             </div>
 
-            <div className="rounded-2xl border border-emerald-500/15 bg-emerald-500/5 p-4">
-              <div className="flex items-center gap-1.5">
-                <DollarSign className="h-4 w-4 text-emerald-500" />
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                  Lucro líquido
-                </span>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <div className="rounded-2xl border border-primary/15 bg-primary/5 p-4">
+                <div className="flex items-center gap-1.5">
+                  <TrendingUp className="h-4 w-4 text-primary" />
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-primary">
+                    {period === 'dia' ? 'Vendas do dia' : 'Vendas do mês'}
+                  </span>
+                </div>
+                <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums">
+                  {mask(period === 'dia' ? summary.totalSales : monthSummary.totalSales)}
+                </p>
+                <p className="text-[11px] font-medium text-muted-foreground">
+                  {period === 'dia' ? summary.countSales : monthSummary.countSales} vendas ·{' '}
+                  {period === 'dia' ? summary.itemsSold : monthSummary.itemsSold} peças
+                </p>
               </div>
-              <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">
-                {mask(summary.netProfit)}
-              </p>
-              <p className="text-[11px] font-medium text-muted-foreground">Vendas − custos (dia)</p>
-            </div>
 
-            <div className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4">
-              <div className="flex items-center gap-1.5">
-                <Wallet className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                  A receber
-                </span>
+              <div className="rounded-2xl border border-emerald-500/15 bg-emerald-500/5 p-4">
+                <div className="flex items-center gap-1.5">
+                  <DollarSign className="h-4 w-4 text-emerald-500" />
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                    Lucro líquido
+                  </span>
+                </div>
+                <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {mask(period === 'dia' ? summary.netProfit : monthSummary.netProfit)}
+                </p>
+                <p className="text-[11px] font-medium text-muted-foreground">
+                  Vendas − custos ({period === 'dia' ? 'dia' : 'mês'})
+                </p>
               </div>
-              <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
-                {mask(pendingTotal)}
-              </p>
-              <p className="text-[11px] font-medium text-muted-foreground">
-                {pendingCount} {pendingCount === 1 ? 'fiado' : 'fiados'} em aberto
-              </p>
+
+              <div className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4">
+                <div className="flex items-center gap-1.5">
+                  <Wallet className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                  <span className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                    A receber
+                  </span>
+                </div>
+                <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
+                  {mask(pendingTotal)}
+                </p>
+                <p className="text-[11px] font-medium text-muted-foreground">
+                  {pendingCount} {pendingCount === 1 ? 'fiado' : 'fiados'} em aberto (total)
+                </p>
+              </div>
             </div>
           </section>
 
@@ -451,10 +483,10 @@ export function Dashboard({
                     <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-destructive" />
                     <span className="min-w-0 flex-1">
                       <span className="block text-sm font-extrabold text-destructive">
-                        {lowStock.length} {lowStock.length === 1 ? 'produto acabando' : 'produtos acabando'}
+                        {lowStock.length} {lowStock.length === 1 ? 'produto na última peça' : 'produtos na última peça'}
                       </span>
                       <span className="block text-[11px] text-muted-foreground">
-                        Repor estoque (≤ {LOW_STOCK_THRESHOLD} un.)
+                        Repor estoque antes de esgotar
                       </span>
                     </span>
                     <Package className="h-4 w-4 shrink-0 text-destructive" />
