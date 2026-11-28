@@ -769,7 +769,7 @@ export function SaleScreen({
             className="flex h-12 shrink-0 items-center gap-1.5 rounded-xl border border-brand-purple/40 bg-accent px-3.5 text-sm font-extrabold text-brand-purple cursor-pointer"
           >
             <ScanLine className="h-5 w-5" />
-            <span className="hidden sm:inline">Ler etiqueta</span>
+            <span className="whitespace-nowrap">Ler etiqueta</span>
           </button>
         </div>
 
@@ -1415,7 +1415,7 @@ export function SaleScreen({
         products={products}
         barcodes={barcodeMap}
         cartCount={pieces}
-        onAdd={addScanned}
+        onAdd={(p, color) => addScanned(p, color)}
         onLinked={(code, productId, color) => setBarcodeMap((m) => ({ ...m, [code]: { productId, color } }))}
         onGoPay={() => {
           setScanOpen(false)

@@ -83,17 +83,57 @@ export function TagScanner({
   onAdd,
   onLinked,
   onGoPay,
+  mode = 'venda',
 }: {
   open: boolean
   onClose: () => void
   products: Product[]
   barcodes: BarcodeMap
+  /** Venda: peças na cesta. Estoque: etiquetas lidas. */
   cartCount: number
-  /** Põe na cesta; devolve false se não há estoque. */
-  onAdd: (product: Product, color: string | null) => boolean
+  /**
+   * Venda: põe na cesta (false = sem estoque).
+   * Estoque: soma +1 quando `stockAdd` (false = não conseguiu).
+   */
+  onAdd: (product: Product, color: string | null, opts: { stockAdd: boolean }) => boolean | Promise<boolean>
   onLinked: (code: string, productId: number, color: string | null) => void
+  /** Botão final: "Ir para o pagamento" (venda) ou "Terminar" (estoque). */
   onGoPay: () => void
+  /** 'estoque' = em Produtos: ligar etiquetas e, se quiser, somar no estoque. */
+  mode?: 'venda' | 'estoque'
 }) {
+  const isStock = mode === 'estoque'
+  // Em Produtos: cada leitura só liga a etiqueta, ou também soma 1 peça no estoque
+  const [stockAdd, setStockAdd] = useState(false)
+  const failMsg = (p: Product) =>
+    isStock ? `Não foi possível somar ${p.name} ${p.size} no estoque.` : `${p.name} ${p.size} está sem estoque.`
+  const txt = isStock
+    ? {
+        title: 'Ler etiquetas',
+        counter: 'Lidas',
+        hint: stockAdd
+          ? 'Cada etiqueta lida soma 1 peça no estoque. Código novo: o app lê a etiqueta e pergunta qual é a peça.'
+          : 'Cada etiqueta fica ligada à peça, para a venda reconhecer depois. O estoque não muda.',
+        added: stockAdd ? '+1 no estoque' : 'Etiqueta ligada',
+        known: stockAdd ? 'Código já conhecido' : 'Esta etiqueta já era desta peça',
+        confirm: stockAdd ? 'É essa · ligar e somar +1' : 'É essa · ligar etiqueta',
+        create: 'Cadastrar peça (1 no estoque)',
+        createNote: 'Entra no estoque com 1 peça (a que está na mão). Depois ajuste em Produtos.',
+        finish: 'Terminar',
+        linkedFail: 'O código não foi guardado agora. Tente de novo.',
+      }
+    : {
+        title: 'Ler etiqueta',
+        counter: 'Cesta',
+        hint: 'Código já conhecido entra direto na cesta. Código novo: o app lê a etiqueta e pergunta qual é a peça.',
+        added: 'Entrou na cesta',
+        known: 'Código já conhecido',
+        confirm: 'É essa · pôr na cesta',
+        create: 'Cadastrar e pôr na cesta',
+        createNote: 'Entra no estoque com 1 peça (a que está sendo vendida). Depois ajuste em Produtos.',
+        finish: 'Ir para o pagamento',
+        linkedFail: 'Entrou na cesta, mas o código não foi guardado agora.',
+      }
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const detectorRef = useRef<Detector | null>(null)
@@ -197,11 +237,11 @@ export function TagScanner({
       const known = barcodes[c]
       const kp = known ? byId.get(known.productId) : undefined
       if (known && kp) {
-        if (onAdd(kp, known.color)) {
+        if (await onAdd(kp, known.color, { stockAdd })) {
           setAdded({ product: kp, color: known.color })
           setStep('known')
         } else {
-          toast.error(`${kp.name} ${kp.size} está sem estoque.`)
+          toast.error(failMsg(kp))
           setStep('scanning')
         }
         return
@@ -239,7 +279,8 @@ export function TagScanner({
         setStep('alts')
       }
     },
-    [barcodes, byId, onAdd, products]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [barcodes, byId, onAdd, products, stockAdd]
   )
 
   // ---- Laço de leitura ----------------------------------------------------------------
@@ -291,13 +332,13 @@ export function TagScanner({
     if (!pick) return
     setSaving(true)
     try {
-      if (!onAdd(pick.product, pick.color)) {
-        toast.error(`${pick.product.name} ${pick.product.size} está sem estoque.`)
+      if (!(await onAdd(pick.product, pick.color, { stockAdd }))) {
+        toast.error(failMsg(pick.product))
         return
       }
       const res = await linkBarcode(code, pick.product.id, pick.color)
       if (res.success) onLinked(code, pick.product.id, pick.color)
-      else toast.warning('Entrou na cesta, mas o código não foi guardado agora.')
+      else toast.warning(txt.linkedFail)
       setAdded(pick)
       setStep('done')
     } finally {
@@ -329,7 +370,8 @@ export function TagScanner({
         sku: form.sku.trim() || null,
         createdAt: new Date(),
       }
-      onAdd(temp, form.color.trim() || null)
+      // Na venda vai para a cesta; em Produtos a peça já entrou com 1 no estoque
+      if (!isStock) await onAdd(temp, form.color.trim() || null, { stockAdd: false })
       onLinked(code, res.productId, form.color.trim() || null)
       setAdded({ product: temp, color: form.color.trim() || null })
       setStep('done')
@@ -355,7 +397,7 @@ export function TagScanner({
   const best = matches[0]
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-[#15111C] text-white" role="dialog" aria-modal="true" aria-label="Ler etiqueta">
+    <div className="fixed inset-0 z-50 flex flex-col bg-[#15111C] text-white" role="dialog" aria-modal="true" aria-label={txt.title}>
       {/* Topo */}
       <div className="flex items-center gap-2 p-3">
         <button
@@ -366,7 +408,7 @@ export function TagScanner({
         >
           <X className="h-5 w-5" />
         </button>
-        <span className="flex-1 font-heading text-base font-extrabold">Ler etiqueta</span>
+        <span className="flex-1 font-heading text-base font-extrabold">{txt.title}</span>
         {cameras.length > 1 && (
           <select
             value={cameraId}
@@ -390,7 +432,7 @@ export function TagScanner({
             ))}
           </select>
         )}
-        <span className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-extrabold">Cesta: {cartCount}</span>
+        <span className="rounded-full bg-white/15 px-3 py-1.5 text-xs font-extrabold">{txt.counter}: {cartCount}</span>
       </div>
 
       {/* Câmera */}
@@ -416,9 +458,30 @@ export function TagScanner({
       <div className="max-h-[62vh] overflow-y-auto rounded-t-3xl bg-card p-4 text-foreground">
         <div className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-border" />
 
+        {isStock && step === 'scanning' && (
+          <div className="mb-3 grid grid-cols-2 gap-1 rounded-xl bg-muted p-1" role="group" aria-label="O que fazer ao ler">
+            {(
+              [
+                [false, 'Só ligar etiqueta'],
+                [true, 'Ligar e somar +1'],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => setStockAdd(val)}
+                aria-pressed={stockAdd === val}
+                className={`h-10 rounded-lg text-sm font-extrabold cursor-pointer ${stockAdd === val ? 'bg-card shadow-sm' : 'text-muted-foreground'}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+
         {step === 'scanning' && (
           <p className="text-center text-sm text-muted-foreground">
-            Código já conhecido entra direto na cesta. Código novo: o app lê a etiqueta e pergunta qual é a peça.
+            {txt.hint}
           </p>
         )}
 
@@ -436,9 +499,9 @@ export function TagScanner({
                 <Check className="h-4 w-4" />
               </span>
               <span className="flex-1">
-                <span className="block text-sm font-extrabold text-emerald-800 dark:text-emerald-300">Entrou na cesta</span>
+                <span className="block text-sm font-extrabold text-emerald-800 dark:text-emerald-300">{txt.added}</span>
                 <span className="block text-xs text-emerald-800/80 dark:text-emerald-300/80">
-                  {step === 'known' ? 'Código já conhecido' : 'Código guardado: da próxima vez entra direto'}
+                  {step === 'known' ? txt.known : 'Código guardado: da próxima vez já reconhece'}
                 </span>
               </span>
             </div>
@@ -454,7 +517,7 @@ export function TagScanner({
                 Ler a próxima
               </button>
               <button type="button" onClick={onGoPay} className="h-12 rounded-xl bg-brand-purple font-extrabold text-brand-purple-foreground cursor-pointer">
-                Ir para o pagamento
+                {txt.finish}
               </button>
             </div>
           </div>
@@ -506,7 +569,7 @@ export function TagScanner({
               disabled={saving}
               className="h-12 rounded-xl bg-brand-purple text-base font-extrabold text-brand-purple-foreground cursor-pointer disabled:opacity-50"
             >
-              {saving ? 'Guardando…' : 'É essa · pôr na cesta'}
+              {saving ? 'Guardando…' : txt.confirm}
             </button>
             <button type="button" onClick={() => setStep('alts')} className="h-11 rounded-xl border border-border font-bold cursor-pointer">
               Não é essa
@@ -617,14 +680,14 @@ export function TagScanner({
                 </select>
               </label>
             </div>
-            <p className="text-[11px] text-muted-foreground">Entra no estoque com 1 peça (a que está sendo vendida). Depois ajuste em Produtos.</p>
+            <p className="text-[11px] text-muted-foreground">{txt.createNote}</p>
             <button
               type="button"
               onClick={createNew}
               disabled={saving}
               className="h-12 rounded-xl bg-brand-purple text-base font-extrabold text-brand-purple-foreground cursor-pointer disabled:opacity-50"
             >
-              {saving ? 'Cadastrando…' : 'Cadastrar e pôr na cesta'}
+              {saving ? 'Cadastrando…' : txt.create}
             </button>
             <button type="button" onClick={() => setStep('alts')} className="h-11 rounded-xl border border-border font-bold cursor-pointer">
               É uma peça que já existe

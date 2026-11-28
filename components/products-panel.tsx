@@ -3,13 +3,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Search, Plus, Minus, Pencil, Trash2, FileText, Share2, Package, ChevronDown, Eye, EyeOff } from 'lucide-react'
+import { Search, Plus, Minus, Pencil, Trash2, FileText, Share2, Package, ChevronDown, Eye, EyeOff, ScanLine } from 'lucide-react'
 import { CATEGORIES, formatBRL, type Movement, type Product } from '@/lib/constants'
 import { groupByModel, type ProductModel } from '@/lib/product-models'
 import { createProduct, adjustStock, deleteProduct, updateProduct } from '@/app/actions/products'
 import { AddProductDialog } from '@/components/add-product-dialog'
 import { EditProductDialog } from '@/components/edit-product-dialog'
 import { generateProductsInventoryPDF } from '@/components/report-generator'
+import { TagScanner } from '@/components/tag-scanner'
+import type { BarcodeMap } from '@/app/actions/barcodes'
 
 type Alert = 'todos' | 'acabando' | 'esgotados' | 'semvenda'
 const PAGE_SIZE = 12
@@ -23,14 +25,34 @@ export function ProductsPanel({
   sales,
   initialAlert = 'todos',
   focusSearch = false,
+  barcodes = {},
 }: {
   products: Product[]
   /** Vendas (type 'sale') de todo o tempo, para "vendidas" e "sem venda". */
   sales: Movement[]
   initialAlert?: Alert
   focusSearch?: boolean
+  /** Códigos de etiqueta já ligados a peças. */
+  barcodes?: BarcodeMap
 }) {
   const router = useRouter()
+  // Ler etiquetas: liga cada etiqueta à peça (e, se quiser, soma +1 no estoque)
+  const [scanOpen, setScanOpen] = useState(false)
+  const [scanCount, setScanCount] = useState(0)
+  const [barcodeMap, setBarcodeMap] = useState<BarcodeMap>(barcodes)
+  useEffect(() => setBarcodeMap(barcodes), [barcodes])
+
+  async function onScanned(p: Product, _color: string | null, opts: { stockAdd: boolean }): Promise<boolean> {
+    if (opts.stockAdd) {
+      try {
+        await adjustStock(p.id, 1)
+      } catch {
+        return false
+      }
+    }
+    setScanCount((n) => n + 1)
+    return true
+  }
   const searchRef = useRef<HTMLInputElement>(null)
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('Todos')
@@ -171,6 +193,17 @@ export function ProductsPanel({
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setScanCount(0)
+              setScanOpen(true)
+            }}
+            className="flex h-9 items-center gap-1.5 rounded-xl border border-brand-purple/40 bg-accent px-3 text-xs font-bold text-brand-purple cursor-pointer"
+          >
+            <ScanLine className="h-4 w-4" />
+            Ler etiquetas
+          </button>
           <button
             type="button"
             onClick={() => setShowValues((v) => !v)}
@@ -443,6 +476,24 @@ export function ProductsPanel({
           Mostrar mais ({filtered.length - limit} modelos)
         </button>
       )}
+
+      <TagScanner
+        mode="estoque"
+        open={scanOpen}
+        onClose={() => {
+          setScanOpen(false)
+          router.refresh()
+        }}
+        products={products}
+        barcodes={barcodeMap}
+        cartCount={scanCount}
+        onAdd={onScanned}
+        onLinked={(code, productId, color) => setBarcodeMap((m) => ({ ...m, [code]: { productId, color } }))}
+        onGoPay={() => {
+          setScanOpen(false)
+          router.refresh()
+        }}
+      />
 
       <AddProductDialog
         open={addOpen}
