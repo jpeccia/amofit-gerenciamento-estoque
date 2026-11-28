@@ -11,21 +11,23 @@ import {
   getAllReturns,
   getSplitPayments,
 } from '@/app/actions/sales'
+import { getCustomerPhones } from '@/app/actions/customers'
 import { Dashboard } from '@/components/dashboard'
 
 export default async function HomePage() {
   const session = await auth.api.getSession({ headers: await headers() })
   if (!session?.user) redirect('/sign-in')
 
-  const [products, summary, monthSummary, allTimeSummary, movements, allSales, allReturns, splits] = await Promise.all([
+  const [products, summary, monthSummary, allTimeSummary, movements, allSales, allReturns, splits, phones] = await Promise.all([
     getProducts(),
     getTodaySummary(),
     getMonthSummary(),
     getAllTimeSummary(),
-    getRecentMovements(20),
+    getRecentMovements(60),
     getAllSales(),
     getAllReturns(),
     getSplitPayments(),
+    getCustomerPhones(),
   ])
 
   return (
@@ -39,6 +41,7 @@ export default async function HomePage() {
       allSales={allSales}
       allReturns={allReturns}
       splits={splits}
+      phones={phones}
     />
   )
 }

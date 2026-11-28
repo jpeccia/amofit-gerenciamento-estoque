@@ -18,10 +18,9 @@ import {
   PiggyBank,
 } from 'lucide-react'
 import { authClient } from '@/lib/auth-client'
-import { RecentMovements } from '@/components/recent-movements'
+import { HomeTimeline } from '@/components/home-timeline'
 import { ReportsAnalysis } from '@/components/reports-analysis'
 import { ReceivePaymentDialog, type ReceiveTarget } from '@/components/receive-payment-dialog'
-import { RecentHistory } from '@/components/recent-history'
 import { ReturnDialog } from '@/components/return-dialog'
 import { PixConfigDialog } from '@/components/pix-config-dialog'
 import { HomeSidebar, HomeBottomNav } from '@/components/home-nav'
@@ -65,6 +64,7 @@ export function Dashboard({
   allSales,
   allReturns = [],
   splits = {},
+  phones = {},
 }: {
   userName: string
   products: Product[]
@@ -76,6 +76,8 @@ export function Dashboard({
   allReturns?: Movement[]
   /** Partes das vendas com pagamento dividido (para os relatórios). */
   splits?: SplitParts
+  /** WhatsApp das clientes (para o "Cobrar" da lista). */
+  phones?: Record<string, string>
 }) {
   const router = useRouter()
   const [returnOpen, setReturnOpen] = useState(false)
@@ -443,23 +445,14 @@ export function Dashboard({
             onOpenProducts={() => router.push(APP_ROUTES.estoque)}
           />
 
-          {/* LISTAS */}
-          <RecentHistory
+          {/* LISTA ÚNICA: tudo o que aconteceu, por dia */}
+          <HomeTimeline
             movements={movements}
-            onUndoMovement={handleUndoMovement}
-            onMarkSaleAsPaid={handleMarkSaleAsPaid}
-            onReceive={(m) =>
-              setReceiveTarget({
-                id: m.id,
-                name: m.customerName || m.productName,
-                total: Number(m.total),
-                amountPaid: Number(m.amountPaid || 0),
-                defaultMethod: m.paymentMethod,
-              })
-            }
+            showValues={showBalance}
+            phones={phones}
+            onUndo={handleUndoMovement}
+            onReceive={setReceiveTarget}
           />
-
-          <RecentMovements movements={movements} />
         </main>
       </div>
 
