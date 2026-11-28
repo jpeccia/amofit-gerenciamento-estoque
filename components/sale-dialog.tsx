@@ -162,18 +162,24 @@ export function SaleDialog({
     return installments > 0 ? grandTotal / installments : grandTotal
   }, [grandTotal, installments])
 
+  /** Total quantity already in the cart for a given product (across all lines/colors). */
+  function usedQty(items: typeof selectedItems, productId: number) {
+    return items
+      .filter((i) => i.productId === productId)
+      .reduce((s, i) => s + i.quantity, 0)
+  }
+
   function handleAddItem(product: Product) {
     setSelectedItems((prev) => {
-      const existing = prev.find((item) => item.productId === product.id)
-      if (existing) {
-        if (existing.quantity >= product.quantity) {
-          toast.error(`Apenas ${product.quantity} unidades disponíveis em estoque.`)
-          return prev
-        }
-        return prev.map((item) =>
-          item.productId === product.id
-            ? { ...item, quantity: item.quantity + 1 }
-            : item
+      if (usedQty(prev, product.id) >= product.quantity) {
+        toast.error(`Apenas ${product.quantity} unidades disponíveis em estoque.`)
+        return prev
+      }
+      // Increment the first existing line of this product (keeps the fast path for same-color sales)
+      const existingIndex = prev.findIndex((item) => item.productId === product.id)
+      if (existingIndex >= 0) {
+        return prev.map((item, idx) =>
+          idx === existingIndex ? { ...item, quantity: item.quantity + 1 } : item
         )
       }
       const colorOptions = product.colors
@@ -191,6 +197,36 @@ export function SaleDialog({
       ]
     })
     setSearch('')
+  }
+
+  /**
+   * Adds a separate cart line for the same product, so the customer can take
+   * the same model in more than one color. Picks the next unused color.
+   */
+  function handleAddColorVariant(product: Product) {
+    setSelectedItems((prev) => {
+      if (usedQty(prev, product.id) >= product.quantity) {
+        toast.error(`Apenas ${product.quantity} unidades disponíveis em estoque.`)
+        return prev
+      }
+      const colorOptions = product.colors
+        ? product.colors.split(',').map((c) => c.trim()).filter(Boolean)
+        : []
+      const usedColors = prev
+        .filter((i) => i.productId === product.id)
+        .map((i) => i.color)
+      const nextColor =
+        colorOptions.find((c) => !usedColors.includes(c)) || colorOptions[0]
+      return [
+        ...prev,
+        {
+          id: `item-${product.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          productId: product.id,
+          quantity: 1,
+          color: nextColor,
+        },
+      ]
+    })
   }
 
   function handleAddCustomItem() {
@@ -514,8 +550,7 @@ export function SaleDialog({
                       </p>
                     ) : (
                       filteredProducts.map((p) => {
-                        const alreadyInCart = selectedItems.find((item) => item.productId === p.id)
-                        const countInCart = alreadyInCart?.quantity ?? 0
+                        const countInCart = usedQty(selectedItems, p.id)
                         return (
                           <button
                             key={p.id}
@@ -562,7 +597,17 @@ export function SaleDialog({
                 ) : (
                   cartDetails.map((item) => {
                     const isCustom = item.productId === null
-                    const maxQty = isCustom ? 999 : item.product.quantity
+                    const usedByOtherLines = isCustom
+                      ? 0
+                      : selectedItems
+                          .filter((i) => i.productId === item.productId && i.id !== item.id)
+                          .reduce((s, i) => s + i.quantity, 0)
+                    const maxQty = isCustom
+                      ? 999
+                      : item.product.quantity - usedByOtherLines
+                    const remainingForVariant = isCustom
+                      ? 0
+                      : item.product.quantity - usedQty(selectedItems, item.productId as number)
                     const colorOptions = item.product.colors
                       ? item.product.colors.split(',').map((c) => c.trim()).filter(Boolean)
                       : []
@@ -630,9 +675,21 @@ export function SaleDialog({
                         ) : (
                           colorOptions.length > 0 && (
                             <div className="flex flex-col gap-1 border-t border-border/40 pt-1.5">
-                              <span className="text-[9px] uppercase font-bold text-muted-foreground tracking-wider">
-                                Cor vendida:
-                              </span>
+                              <div className="flex items-center justify-between">
+                                <span className="text-[9px] uppercase font-bold text-muted-foreground tracking-wider">
+                                  Cor vendida:
+                                </span>
+                                {remainingForVariant > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleAddColorVariant(item.product)}
+                                    className="flex items-center gap-0.5 text-[9px] font-bold text-primary hover:underline cursor-pointer"
+                                    title="Adicionar o mesmo modelo em outra cor"
+                                  >
+                                    <Plus className="h-2.5 w-2.5" /> Outra cor
+                                  </button>
+                                )}
+                              </div>
                               <div className="flex flex-wrap gap-1.5">
                                 {colorOptions.map((c) => {
                                   const isSelected = item.color === c
