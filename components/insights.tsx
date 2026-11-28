@@ -38,9 +38,12 @@ import { toast } from 'sonner'
 export function Insights({
   products,
   movements,
+  returns,
 }: {
   products: Product[]
   movements: Movement[]
+  /** Retornos (type='return'). `movements` só traz vendas, então eles vêm à parte. */
+  returns?: Movement[]
 }) {
   const [activeTab, setActiveTab] = useState<'executivo' | 'geral' | 'campeoes' | 'estoque' | 'fiados'>('executivo')
 
@@ -49,8 +52,25 @@ export function Insights({
   }, [movements])
 
   const returnsOnly = useMemo(() => {
-    return movements.filter((m) => m.type === 'return')
-  }, [movements])
+    return returns ?? movements.filter((m) => m.type === 'return')
+  }, [returns, movements])
+
+  // Uma venda pode ter vários itens (mesmo saleGroupId). Conta vendas, não linhas de item,
+  // para bater com a home e o diálogo de caixa.
+  const salesCount = useMemo(() => {
+    const groups = new Set<string>()
+    for (const s of salesOnly) groups.add(s.saleGroupId || `single-${s.id}`)
+    return groups.size
+  }, [salesOnly])
+
+  // Quantidade vendida por produto (cada produto = modelo + tamanho)
+  const soldQtyByProductId = useMemo(() => {
+    const map = new Map<number, number>()
+    for (const s of salesOnly) {
+      if (s.productId) map.set(s.productId, (map.get(s.productId) || 0) + s.quantity)
+    }
+    return map
+  }, [salesOnly])
 
   const bestSeller = useMemo(() => {
     if (salesOnly.length === 0) return null
@@ -87,10 +107,10 @@ export function Insights({
   }, [salesOnly])
 
   const averageTicket = useMemo(() => {
-    if (salesOnly.length === 0) return 0
+    if (salesCount === 0) return 0
     const totalRev = salesOnly.reduce((sum, s) => sum + Number(s.total), 0)
-    return totalRev / salesOnly.length
-  }, [salesOnly])
+    return totalRev / salesCount
+  }, [salesOnly, salesCount])
 
   const totalCapital = useMemo(() => {
     return products.reduce((sum, p) => sum + Number(p.price) * p.quantity, 0)
@@ -187,9 +207,14 @@ export function Insights({
     return { total: totalPending, customersCount: uniqueCustomers.size, sales: groupedPendingSales }
   }, [salesOnly])
 
+  // Reposição recomendada: produtos esgotados que mais venderam (procura real)
   const lowStockAlerts = useMemo(() => {
-    return products.filter((p) => p.quantity === 0).slice(0, 3)
-  }, [products])
+    return products
+      .filter((p) => p.quantity === 0 && (soldQtyByProductId.get(p.id) || 0) > 0)
+      .map((p) => ({ ...p, soldQty: soldQtyByProductId.get(p.id) || 0 }))
+      .sort((a, b) => b.soldQty - a.soldQty)
+      .slice(0, 5)
+  }, [products, soldQtyByProductId])
 
   const sellThroughRate = useMemo(() => {
     const totalSold = salesOnly.reduce((sum, s) => sum + s.quantity, 0)
@@ -245,10 +270,13 @@ export function Insights({
     })).sort((a, b) => b.value - a.value)
   }, [salesOnly])
 
+  // Sem giro: produto (modelo + tamanho) com estoque e nenhuma venda registrada.
+  // Ordenado pelas peças paradas (o que mais prende capital primeiro).
   const deadStock = useMemo(() => {
-    const soldProductNames = new Set(salesOnly.map(s => s.productName))
-    return products.filter(p => p.quantity > 0 && !soldProductNames.has(p.name)).slice(0, 3)
-  }, [products, salesOnly])
+    return products
+      .filter((p) => p.quantity > 0 && !soldQtyByProductId.has(p.id))
+      .sort((a, b) => b.quantity - a.quantity)
+  }, [products, soldQtyByProductId])
 
   const recommendations = useMemo(() => {
     const list: string[] = []
@@ -268,7 +296,7 @@ export function Insights({
       list.push(`Atenção: A taxa de retorno/devolução está em ${returnRate.toFixed(1)}%. Investigue se há algum tamanho específico ou tecido apresentando problemas de caimento.`)
     }
     if (deadStock.length > 0) {
-      list.push(`Itens Sem Giro: Produtos como "${deadStock[0].name}" têm estoque físico mas nenhuma venda registrada. Ofereça um cupom especial ou coloque na arara de destaque da loja.`)
+      list.push(`Itens Sem Giro: ${deadStock.length} ${deadStock.length === 1 ? 'produto tem' : 'produtos têm'} estoque e nenhuma venda, como "${deadStock[0].name}" (${deadStock[0].size}). Ofereça um cupom especial ou coloque na arara de destaque da loja.`)
     }
     if (pendingDebts.total > 150) {
       list.push(`Você tem ${formatBRL(pendingDebts.total)} travados em contas a receber. Uma ação de renegociação ou parcelamento no PIX/Cartão traria dinheiro imediato para a marca crescer.`)
@@ -286,14 +314,13 @@ export function Insights({
       0
     )
     const totalStockQty = products.reduce((s, p) => s + p.quantity, 0)
-    const avgTicket = salesOnly.length > 0 ? totalRev / salesOnly.length : 0
+    const avgTicket = salesCount > 0 ? totalRev / salesCount : 0
     const totalPiecesSold = salesOnly.reduce((s, m) => s + m.quantity, 0)
 
     const pendingSales = salesOnly.filter((s) => s.paymentStatus === 'pending')
     const uniquePendingCount = new Set(pendingSales.map((s) => s.customerName).filter(Boolean)).size
 
-    const soldNames = new Set(salesOnly.map((s) => s.productName))
-    const deadStockItems = products.filter((p) => p.quantity > 0 && !soldNames.has(p.name))
+    const deadStockItems = deadStock
 
     const topMethod = paymentPreferences[0] || null
 
@@ -311,7 +338,7 @@ export function Insights({
       topMethod,
       deadStockItems,
     }
-  }, [salesOnly, products, paymentPreferences])
+  }, [salesOnly, salesCount, products, paymentPreferences, deadStock])
 
   return (
     <section className="mt-10 border-t border-border/85 pt-8">
@@ -346,7 +373,7 @@ export function Insights({
             size="sm"
             variant="outline"
             onClick={() => {
-              generateReportPDF(movements, products)
+              generateReportPDF(movements, products, returnsOnly)
               toast.success('Relatório executivo PDF gerado!')
             }}
             className="border-primary/30 text-primary hover:bg-primary/10 gap-1.5 h-9 rounded-xl font-bold cursor-pointer"
@@ -428,7 +455,7 @@ export function Insights({
                 size="sm"
                 variant="outline"
                 onClick={() => {
-                  generateReportPDF(movements, products)
+                  generateReportPDF(movements, products, returnsOnly)
                   toast.success('Relatório executivo PDF gerado!')
                 }}
                 className="h-8 gap-1.5 rounded-xl border-primary/30 text-xs font-bold text-primary hover:bg-primary/10 shrink-0 cursor-pointer"
@@ -453,7 +480,7 @@ export function Insights({
               </div>
               <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
                 <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Qtd. de Vendas</span>
-                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight">{salesOnly.length} <span className="text-xs font-semibold text-muted-foreground">transações</span></span>
+                <span className="font-heading text-base font-extrabold text-foreground tabular-nums leading-tight">{salesCount} <span className="text-xs font-semibold text-muted-foreground">vendas</span></span>
               </div>
               <div className="flex flex-col gap-1 p-3 rounded-xl bg-muted/40 border border-border/50">
                 <span className="text-[10px] font-bold uppercase tracking-wide text-muted-foreground leading-tight">Peças Vendidas</span>
@@ -545,20 +572,6 @@ export function Insights({
             </div>
           </div>
 
-          <div className="rounded-2xl border border-primary/20 bg-primary/5 p-5 shadow-xs space-y-3">
-            <h3 className="font-heading font-extrabold text-sm text-primary flex items-center gap-2">
-              <Lightbulb className="h-4 w-4" />
-              <span>Recomendações Práticas do Negócio</span>
-            </h3>
-            <div className="space-y-2">
-              {recommendations.map((rec, idx) => (
-                <div key={idx} className="flex items-start gap-2 text-xs text-foreground bg-background/80 p-3 rounded-xl border border-border/50">
-                  <span className="h-1.5 w-1.5 rounded-full bg-primary mt-1.5 shrink-0" />
-                  <p className="leading-relaxed">{rec}</p>
-                </div>
-              ))}
-            </div>
-          </div>
         </div>
       )}
 
@@ -842,18 +855,25 @@ export function Insights({
                 Alerta de Itens Sem Giro (Estoque Parado)
               </h3>
               <p className="text-xs text-muted-foreground font-semibold mb-4">
-                Estes produtos possuem quantidade física mas não registraram nenhuma venda recentemente.
+                {deadStock.length} {deadStock.length === 1 ? 'produto tem' : 'produtos têm'} estoque e nenhuma venda registrada naquele tamanho. Os que mais prendem peças aparecem primeiro.
               </p>
               <div className="divide-y divide-border/60">
-                {deadStock.map(p => (
-                  <div key={p.id} className="py-2.5 flex justify-between items-center text-sm font-semibold">
-                    <span className="text-foreground truncate max-w-[200px]">{p.name}</span>
-                    <span className="text-xs text-rose-500 font-bold bg-rose-500/10 px-2 py-0.5 rounded-full">
-                      {p.quantity} peças paradas
+                {deadStock.slice(0, 5).map(p => (
+                  <div key={p.id} className="py-2.5 flex justify-between items-center gap-3 text-sm font-semibold">
+                    <span className="text-foreground truncate min-w-0">
+                      {p.name} <span className="text-muted-foreground font-medium">· {p.size}</span>
+                    </span>
+                    <span className="shrink-0 text-xs text-rose-500 font-bold bg-rose-500/10 px-2 py-0.5 rounded-full">
+                      {p.quantity} {p.quantity === 1 ? 'peça parada' : 'peças paradas'}
                     </span>
                   </div>
                 ))}
               </div>
+              {deadStock.length > 5 && (
+                <p className="mt-2 text-xs font-semibold text-muted-foreground">
+                  e mais {deadStock.length - 5} {deadStock.length - 5 === 1 ? 'produto' : 'produtos'}
+                </p>
+              )}
             </div>
           )}
         </div>
@@ -929,7 +949,7 @@ export function Insights({
       <div className="mt-6 rounded-2xl border border-primary/10 bg-gradient-to-r from-brand-purple/5 to-primary/5 p-5">
         <h3 className="text-xs font-extrabold uppercase tracking-wider text-brand-purple dark:text-purple-300 mb-3 flex items-center gap-1.5">
           <Lightbulb className="h-4 w-4" />
-          Sugestões de Expansão & Estoque
+          Recomendações para a loja
         </h3>
         <ul className="space-y-3">
           {recommendations.map((rec, i) => (
@@ -949,7 +969,8 @@ export function Insights({
           <div>
             <p className="text-sm font-bold text-destructive">Reposição Recomendada</p>
             <p className="text-xs text-muted-foreground font-medium mt-0.5">
-              Os seguintes produtos estão zerados e possuem alta procura: {lowStockAlerts.map((p) => `${p.name} (${p.size})`).join(', ')}.
+              Esgotados que mais venderam:{' '}
+              {lowStockAlerts.map((p) => `${p.name} (${p.size}, ${p.soldQty} vendidas)`).join(', ')}.
             </p>
           </div>
         </div>

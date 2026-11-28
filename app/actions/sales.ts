@@ -670,6 +670,31 @@ export async function getAllSales() {
 }
 
 /**
+ * Retrieves all returns (type='return') for the authenticated user, excluding soft-deleted
+ * records. Used by Insights and reports to compute the return rate.
+ */
+export async function getAllReturns() {
+  try {
+    const userId = await getUserId()
+    return await db
+      .select()
+      .from(sales)
+      .where(and(eq(sales.userId, userId), eq(sales.type, 'return'), isNull(sales.deletedAt)))
+      .orderBy(desc(sales.createdAt))
+  } catch {
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: 'warn',
+        service_name: 'sales-service',
+        message: 'Returning empty returns list because database query failed',
+      })
+    )
+    return []
+  }
+}
+
+/**
  * Undoes a movement (sale or return) by restoring the products stock quantity
  * and deleting the corresponding record from the sales table.
  *

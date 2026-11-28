@@ -75,6 +75,7 @@ export function Dashboard({
   allTimeSummary,
   movements,
   allSales,
+  allReturns = [],
   cashClosures = [],
 }: {
   userName: string
@@ -84,6 +85,7 @@ export function Dashboard({
   allTimeSummary: MonthSummary
   movements: Movement[]
   allSales: Movement[]
+  allReturns?: Movement[]
   cashClosures?: CashClosure[]
 }) {
   const router = useRouter()
@@ -544,7 +546,7 @@ export function Dashboard({
           </section>
 
           {/* INSIGHTS (mais para cima, antes das listas operacionais) */}
-          <Insights products={products} movements={allSales} />
+          <Insights products={products} movements={allSales} returns={allReturns} />
 
           {/* LISTAS */}
           <RecentHistory

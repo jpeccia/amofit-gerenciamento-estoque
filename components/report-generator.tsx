@@ -110,7 +110,8 @@ export function generateFullCSV(
   addLine(['Total Faturado', `R$ ${csvMoney(totalRevenue)}`])
   addLine(['Total Recebido', `R$ ${csvMoney(totalReceived)}`])
   addLine(['Total Pendente (Fiado)', `R$ ${csvMoney(totalPending)}`])
-  addLine(['Total de Vendas', String(salesItems.length)])
+  addLine(['Total de Vendas', String(new Set(salesItems.map(m => m.saleGroupId || `single-${m.id}`)).size)])
+  addLine(['Total de Itens Vendidos (linhas)', String(salesItems.length)])
   addLine(['Capital Investido em Estoque', `R$ ${csvMoney(totalStockValue)}`])
   addLine(['Total Peças em Estoque', String(totalStockUnits)])
   addEmpty()
@@ -223,7 +224,8 @@ export function generateFullCSV(
  */
 export function generateReportPDF(
   allSales: Movement[],
-  products: Product[]
+  products: Product[],
+  returns?: Movement[]
 ): void {
   const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
   const pageWidth = doc.internal.pageSize.getWidth()
@@ -235,10 +237,14 @@ export function generateReportPDF(
   const totalPending = totalRevenue - totalReceived
   const totalStockValue = products.reduce((s, p) => s + Number(p.price) * p.quantity, 0)
   const totalStockUnits = products.reduce((s, p) => s + p.quantity, 0)
-  const averageTicket = salesItems.length > 0 ? totalRevenue / salesItems.length : 0
+  // Uma venda pode ter vários itens (mesmo saleGroupId): conta vendas, não linhas de item
+  const saleGroups = new Set<string>()
+  for (const m of salesItems) saleGroups.add(m.saleGroupId || `single-${m.id}`)
+  const salesCount = saleGroups.size
+  const averageTicket = salesCount > 0 ? totalRevenue / salesCount : 0
   const totalItemsSold = salesItems.reduce((s, m) => s + m.quantity, 0)
 
-  const returnsOnly = allSales.filter(m => m.type === 'return')
+  const returnsOnly = returns ?? allSales.filter(m => m.type === 'return')
   const totalReturnedUnits = returnsOnly.reduce((s, r) => s + r.quantity, 0)
   const returnRate = totalItemsSold > 0 ? (totalReturnedUnits / totalItemsSold) * 100 : 0
 
@@ -289,7 +295,7 @@ export function generateReportPDF(
     ['Total Faturado', formatBRL(totalRevenue)],
     ['Total Recebido no Caixa', formatBRL(totalReceived)],
     ['Total Pendente (Fiados a Receber)', formatBRL(totalPending)],
-    ['Quantidade Total de Vendas', `${salesItems.length} transacoes`],
+    ['Quantidade Total de Vendas', `${salesCount} vendas`],
     ['Total de Peças Vendidas', `${totalItemsSold} unidades`],
     ['Ticket Médio por Venda', formatBRL(averageTicket)],
     ['Capital Investido em Estoque', formatBRL(totalStockValue)],
@@ -345,8 +351,11 @@ export function generateReportPDF(
   const topSize = Object.entries(sizeCounts).sort((a, b) => b[1] - a[1])[0]
   const topMethod = Object.entries(methodRevenue).sort((a, b) => b[1] - a[1])[0]
 
-  const soldProductNames = new Set(salesItems.map(s => s.productName))
-  const deadStockProducts = products.filter(p => p.quantity > 0 && !soldProductNames.has(p.name))
+  // Sem giro: produto (modelo + tamanho) com estoque e nenhuma venda daquele produto
+  const soldProductIds = new Set(salesItems.map(s => s.productId).filter((id): id is number => !!id))
+  const deadStockProducts = products
+    .filter(p => p.quantity > 0 && !soldProductIds.has(p.id))
+    .sort((a, b) => b.quantity - a.quantity)
 
   const insightsRows: string[][] = []
 
@@ -364,9 +373,12 @@ export function generateReportPDF(
     insightsRows.push(['Forma de Pagamento Preferida', `${topMethod[0]} (${formatBRL(topMethod[1])} - ${pct}% do total)`])
   }
   insightsRows.push(['Giro de Estoque (Sell-Through)', `${sellThroughRate.toFixed(1)}% do estoque total comercializado`])
-  insightsRows.push(['Taxa de Devolucao / Retornos', `${returnRate.toFixed(1)}% (${totalReturnedUnits} devolucoes registradas)`])
+  // Só mostra a taxa de devolução quando os retornos foram informados (senão daria sempre 0%)
+  if (returns) {
+    insightsRows.push(['Taxa de Devolucao / Retornos', `${returnRate.toFixed(1)}% (${totalReturnedUnits} devolucoes registradas)`])
+  }
   insightsRows.push(['Itens Sem Giro (Estoque Parado)', deadStockProducts.length > 0
-    ? `${deadStockProducts.length} produtos parados (Ex: ${deadStockProducts[0].name})`
+    ? `${deadStockProducts.length} produtos parados (Ex: ${deadStockProducts[0].name} ${deadStockProducts[0].size})`
     : 'Nenhum item parado'
   ])
 
@@ -516,7 +528,7 @@ export function generateReportPDF(
   doc.setFont('helvetica', 'bold')
   doc.setFontSize(8.5)
   doc.setTextColor(...PURPLE)
-  doc.text(`TOTAL DE VENDAS: ${salesItems.length} | FATURAMENTO TOTAL: ${formatBRL(totalRevenue)}`, pageWidth - 14, yPos, { align: 'right' })
+  doc.text(`TOTAL DE VENDAS: ${salesCount} | FATURAMENTO TOTAL: ${formatBRL(totalRevenue)}`, pageWidth - 14, yPos, { align: 'right' })
   yPos += 8
 
   // --- 5. INVENTÁRIO DE ESTOQUE ATUAL ---
