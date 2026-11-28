@@ -13,6 +13,7 @@ import {
   Loader2,
   Minus,
   Plus,
+  ScanLine,
   Search,
   Share2,
   ShoppingBag,
@@ -36,6 +37,8 @@ import {
 } from '@/components/receipt-generator'
 import { APP_ROUTES } from '@/components/app-shell'
 import { CustomerPicker } from '@/components/customer-picker'
+import { TagScanner } from '@/components/tag-scanner'
+import type { BarcodeMap } from '@/app/actions/barcodes'
 import { normalizeName } from '@/lib/customers'
 import { formatPhoneBR, normalizePhoneBR, whatsappUrl } from '@/lib/phone'
 import type { CustomerSummary } from '@/lib/customers'
@@ -71,6 +74,7 @@ export function SaleScreen({
   products,
   credits,
   customers = [],
+  barcodes = {},
   initialCreditId = null,
 }: {
   products: Product[]
@@ -78,6 +82,8 @@ export function SaleScreen({
   credits: StoreCredit[]
   /** Clientes que já compraram (para a busca de cliente). */
   customers?: CustomerSummary[]
+  /** Códigos de etiqueta já ligados a peças (código → peça e cor). */
+  barcodes?: BarcodeMap
   initialCreditId?: number | null
 }) {
   const router = useRouter()
@@ -138,6 +144,32 @@ export function SaleScreen({
   }, [initialCreditId, openCredits])
 
   const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
+
+  // Ler etiqueta (opcional): códigos já conhecidos e a tela da câmera
+  const [scanOpen, setScanOpen] = useState(false)
+  const [barcodeMap, setBarcodeMap] = useState<BarcodeMap>(barcodes)
+  useEffect(() => setBarcodeMap(barcodes), [barcodes])
+
+  /** Peça lida na etiqueta: entra na cesta com a cor da etiqueta. Devolve false sem estoque. */
+  function addScanned(p: Product, color: string | null): boolean {
+    const used = cart.filter((l) => l.productId === p.id).reduce((s, l) => s + l.quantity, 0)
+    if (used >= p.quantity) {
+      toast.error(`Só ${p.quantity} ${p.quantity === 1 ? 'peça' : 'peças'} de ${p.name} ${p.size} em estoque.`)
+      return false
+    }
+    const col = color || colorsOf(p)[0]
+    setCart((prev) => {
+      const i = prev.findIndex((l) => l.productId === p.id && (l.color || null) === (col || null))
+      if (i >= 0) return prev.map((l, j) => (j === i ? { ...l, quantity: l.quantity + 1 } : l))
+      // nome/preço/tamanho vão junto: peça recém-cadastrada ainda não está na lista
+      return [
+        ...prev,
+        { id: `s-${p.id}-${Date.now()}`, productId: p.id, quantity: 1, color: col || undefined, name: p.name, size: p.size, price: Number(p.price), category: p.category },
+      ]
+    })
+    toast.success(`${p.name} ${p.size}${col ? ` · ${col}` : ''} na cesta`)
+    return true
+  }
   const usedQty = (productId: number, lines = cart) =>
     lines.filter((l) => l.productId === productId).reduce((s, l) => s + l.quantity, 0)
 
@@ -228,6 +260,13 @@ export function SaleScreen({
   function handleSearchEnter() {
     const term = norm(search)
     if (!term) return
+    // Leitor USB/Bluetooth: código de etiqueta já guardado entra direto, com a cor certa
+    const known = barcodeMap[search.trim().replace(/\s+/g, '')]
+    const kp = known ? byId.get(known.productId) : undefined
+    if (known && kp) {
+      if (addScanned(kp, known.color)) setSearch('')
+      return
+    }
     const bySku = products.find((p) => p.quantity > 0 && p.sku && norm(p.sku) === term)
     const available = filteredModels.flatMap((m) => m.items.filter((p) => p.quantity - usedQty(p.id) > 0))
     const target = bySku || (available.length === 1 ? available[0] : null)
@@ -703,24 +742,35 @@ export function SaleScreen({
           </div>
         </div>
 
-        <div className="relative">
-          <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <input
-            ref={searchRef}
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault()
-                handleSearchEnter()
-              }
-            }}
-            placeholder="Nome, referência ou leitor de código (Enter põe na cesta)"
-            aria-label="Buscar produto"
-            className="h-12 w-full rounded-xl border border-input bg-card pl-10 pr-4 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            autoFocus
-          />
+        <div className="flex gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <input
+              ref={searchRef}
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  handleSearchEnter()
+                }
+              }}
+              placeholder="Nome, referência ou leitor de código (Enter põe na cesta)"
+              aria-label="Buscar produto"
+              className="h-12 w-full rounded-xl border border-input bg-card pl-10 pr-4 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              autoFocus
+            />
+          </div>
+          {/* Opcional: ler a etiqueta da peça com a câmera */}
+          <button
+            type="button"
+            onClick={() => setScanOpen(true)}
+            className="flex h-12 shrink-0 items-center gap-1.5 rounded-xl border border-brand-purple/40 bg-accent px-3.5 text-sm font-extrabold text-brand-purple cursor-pointer"
+          >
+            <ScanLine className="h-5 w-5" />
+            <span className="hidden sm:inline">Ler etiqueta</span>
+          </button>
         </div>
 
         <div className="flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
@@ -1354,6 +1404,26 @@ export function SaleScreen({
           </button>
         </div>
       </aside>
+
+      {/* Ler etiqueta (abre só quando a pessoa toca no botão) */}
+      <TagScanner
+        open={scanOpen}
+        onClose={() => {
+          setScanOpen(false)
+          router.refresh()
+        }}
+        products={products}
+        barcodes={barcodeMap}
+        cartCount={pieces}
+        onAdd={addScanned}
+        onLinked={(code, productId, color) => setBarcodeMap((m) => ({ ...m, [code]: { productId, color } }))}
+        onGoPay={() => {
+          setScanOpen(false)
+          setStep('pagar')
+          router.refresh()
+          window.scrollTo({ top: 0 })
+        }}
+      />
 
       {/* Barra de baixo no celular */}
       <div

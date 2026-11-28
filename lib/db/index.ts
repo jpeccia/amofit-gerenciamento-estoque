@@ -231,4 +231,24 @@ export const settingsSchemaReady = pool
     return false
   })
 
+// Códigos de barras das etiquetas: tabela nova (nada muda nas que já existem).
+export const barcodesSchemaReady = pool
+  .query(`
+    CREATE TABLE IF NOT EXISTS product_barcodes (
+      id SERIAL PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "code" TEXT NOT NULL,
+      "productId" INTEGER NOT NULL,
+      "color" TEXT,
+      "createdAt" TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS product_barcodes_user_idx ON product_barcodes ("userId");
+    CREATE UNIQUE INDEX IF NOT EXISTS product_barcodes_user_code_uq ON product_barcodes ("userId", "code");
+  `)
+  .then(() => true)
+  .catch((err) => {
+    console.error('Falha ao preparar a tabela de códigos de barras:', err)
+    return false
+  })
+
 export const db = drizzle(pool, { schema })

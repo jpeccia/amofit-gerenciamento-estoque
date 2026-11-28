@@ -228,6 +228,18 @@ export const storeCreditUses = pgTable('store_credit_uses', {
   index('store_credit_uses_group_idx').on(table.saleGroupId),
 ])
 
+/** Código de barras da etiqueta (do fornecedor) → peça e cor. Aprende na hora da venda. */
+export const productBarcodes = pgTable('product_barcodes', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  code: text('code').notNull(),
+  productId: integer('productId').notNull(),
+  color: text('color'),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+}, (table) => [
+  index('product_barcodes_user_idx').on(table.userId),
+])
+
 /** Configurações da loja (chave Pix, meta do mês…), iguais em todos os aparelhos. */
 export const storeSettings = pgTable('store_settings', {
   id: serial('id').primaryKey(),
