@@ -336,12 +336,19 @@ export function Dashboard({
 
             <button
               type="button"
-              onClick={() => setSaleOpen(true)}
-              disabled={products.length === 0}
-              className="flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-left text-muted-foreground shadow-sm transition-colors hover:border-primary/40 disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={() => {
+                const el = document.getElementById('estoque-busca') as HTMLInputElement | null
+                if (el) {
+                  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+                  el.focus({ preventScroll: true })
+                } else {
+                  setProductsListOpen(true)
+                }
+              }}
+              className="flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-left text-muted-foreground shadow-sm transition-colors hover:border-primary/40"
             >
               <Search className="h-[18px] w-[18px]" />
-              <span className="text-sm">Buscar produto por nome ou código…</span>
+              <span className="text-sm">Buscar produto no estoque…</span>
             </button>
           </div>
 
