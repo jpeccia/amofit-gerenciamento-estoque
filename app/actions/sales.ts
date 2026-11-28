@@ -505,18 +505,33 @@ export async function getTodaySummary(): Promise<Summary> {
  *
  * @returns A promise resolving to the month's total sales, net profit, items sold and sales count.
  */
-export async function getMonthSummary(): Promise<{
+export type PeriodSummary = {
   totalSales: number
   netProfit: number
+  costOfSold: number
   itemsSold: number
   countSales: number
-}> {
+}
+
+const EMPTY_PERIOD_SUMMARY: PeriodSummary = {
+  totalSales: 0,
+  netProfit: 0,
+  costOfSold: 0,
+  itemsSold: 0,
+  countSales: 0,
+}
+
+/**
+ * Summarizes every non-deleted movement created since `since` (or all time when null).
+ * Based on createdAt only, so cash closures never reset it.
+ */
+async function summarizeSince(since: Date | null, label: string): Promise<PeriodSummary> {
   try {
     const userId = await getUserId()
-    const now = new Date()
-    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+    const conditions = [eq(sales.userId, userId), isNull(sales.deletedAt)]
+    if (since) conditions.push(gte(sales.createdAt, since))
 
-    const [monthMovements, userProducts] = await Promise.all([
+    const [movements, userProducts] = await Promise.all([
       db
         .select({
           id: sales.id,
@@ -531,13 +546,7 @@ export async function getMonthSummary(): Promise<{
           saleGroupId: sales.saleGroupId,
         })
         .from(sales)
-        .where(
-          and(
-            eq(sales.userId, userId),
-            isNull(sales.deletedAt),
-            gte(sales.createdAt, monthStart)
-          )
-        ),
+        .where(and(...conditions)),
       db
         .select({ id: products.id, costPrice: products.costPrice })
         .from(products)
@@ -549,26 +558,42 @@ export async function getMonthSummary(): Promise<{
       if (p.costPrice) costMap.set(p.id, Number(p.costPrice))
     }
 
-    const m = computeMetricsFromMovements(monthMovements, costMap)
+    const m = computeMetricsFromMovements(movements, costMap)
     return {
       totalSales: m.totalSales,
       netProfit: m.netProfit,
+      costOfSold: m.costOfSold,
       itemsSold: m.itemsSold,
       countSales: m.countSales,
     }
-  } catch (err) {
+  } catch {
     const traceId = Math.random().toString(36).substring(2, 15)
     console.error(
       JSON.stringify({
         timestamp: new Date().toISOString(),
         level: 'warn',
         service_name: 'sales-service',
-        message: 'Returning empty month summary because database query failed',
+        message: `Returning empty ${label} summary because database query failed`,
         trace_id: traceId,
       })
     )
-    return { totalSales: 0, netProfit: 0, itemsSold: 0, countSales: 0 }
+    return EMPTY_PERIOD_SUMMARY
   }
+}
+
+/**
+ * Sales summary for the current calendar month (never reset by cash closures).
+ */
+export async function getMonthSummary(): Promise<PeriodSummary> {
+  const now = new Date()
+  return summarizeSince(new Date(now.getFullYear(), now.getMonth(), 1), 'month')
+}
+
+/**
+ * Sales summary for all time (every sale ever registered, never reset).
+ */
+export async function getAllTimeSummary(): Promise<PeriodSummary> {
+  return summarizeSince(null, 'all-time')
 }
 
 export async function getRecentMovements(limit = 8) {

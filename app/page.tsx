@@ -5,6 +5,7 @@ import { getProducts } from '@/app/actions/products'
 import {
   getTodaySummary,
   getMonthSummary,
+  getAllTimeSummary,
   getRecentMovements,
   getAllSales,
   getCashClosures,
@@ -15,10 +16,11 @@ export default async function HomePage() {
   const session = await auth.api.getSession({ headers: await headers() })
   if (!session?.user) redirect('/sign-in')
 
-  const [products, summary, monthSummary, movements, allSales, cashClosures] = await Promise.all([
+  const [products, summary, monthSummary, allTimeSummary, movements, allSales, cashClosures] = await Promise.all([
     getProducts(),
     getTodaySummary(),
     getMonthSummary(),
+    getAllTimeSummary(),
     getRecentMovements(20),
     getAllSales(),
     getCashClosures(),
@@ -30,6 +32,7 @@ export default async function HomePage() {
       products={products}
       summary={summary}
       monthSummary={monthSummary}
+      allTimeSummary={allTimeSummary}
       movements={movements}
       allSales={allSales}
       cashClosures={cashClosures}

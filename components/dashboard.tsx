@@ -48,9 +48,18 @@ const LOW_STOCK_THRESHOLD = 1
 export interface MonthSummary {
   totalSales: number
   netProfit: number
+  costOfSold: number
   itemsSold: number
   countSales: number
 }
+
+type Period = 'dia' | 'mes' | 'geral'
+
+const PERIOD_OPTIONS: { key: Period; label: string }[] = [
+  { key: 'dia', label: 'Hoje' },
+  { key: 'mes', label: 'Mês' },
+  { key: 'geral', label: 'Geral' },
+]
 
 /**
  * Main dashboard — "Balcão + Meta" home. Quick sale on top, monthly goal in
@@ -62,6 +71,7 @@ export function Dashboard({
   products,
   summary,
   monthSummary,
+  allTimeSummary,
   movements,
   allSales,
   cashClosures = [],
@@ -70,6 +80,7 @@ export function Dashboard({
   products: Product[]
   summary: Summary
   monthSummary: MonthSummary
+  allTimeSummary: MonthSummary
   movements: Movement[]
   allSales: Movement[]
   cashClosures?: CashClosure[]
@@ -86,7 +97,7 @@ export function Dashboard({
   const [pixConfigOpen, setPixConfigOpen] = useState(false)
   const [cashRegisterOpen, setCashRegisterOpen] = useState(false)
   const [showBalance, setShowBalance] = useState(true)
-  const [period, setPeriod] = useState<'dia' | 'mes'>('dia')
+  const [period, setPeriod] = useState<Period>('dia')
 
   useEffect(() => {
     try {
@@ -283,6 +294,29 @@ export function Dashboard({
     onCaixa: () => setCashRegisterOpen(true),
   }
 
+  // Valores do resumo conforme o período escolhido (Hoje / Mês / Geral)
+  const periodSales =
+    period === 'dia' ? summary.totalSales : period === 'mes' ? monthSummary.totalSales : allTimeSummary.totalSales
+  const periodCount =
+    period === 'dia' ? summary.countSales : period === 'mes' ? monthSummary.countSales : allTimeSummary.countSales
+  const periodItems =
+    period === 'dia' ? summary.itemsSold : period === 'mes' ? monthSummary.itemsSold : allTimeSummary.itemsSold
+  // No Geral, a reposição de estoque acumulada (inclusive peças ainda não vendidas) deixaria o
+  // "lucro" negativo e enganoso, então mostramos o lucro bruto: vendas − custo das peças vendidas.
+  const periodProfit =
+    period === 'dia'
+      ? summary.netProfit
+      : period === 'mes'
+        ? monthSummary.netProfit
+        : allTimeSummary.totalSales - allTimeSummary.costOfSold
+  const salesLabel =
+    period === 'dia' ? 'Vendas do dia' : period === 'mes' ? 'Vendas do mês' : 'Vendas (todo o tempo)'
+  const profitLabel = period === 'geral' ? 'Lucro bruto' : 'Lucro líquido'
+  const profitSub =
+    period === 'geral'
+      ? 'Vendas − custo das peças vendidas'
+      : `Vendas − custos (${period === 'dia' ? 'dia' : 'mês'})`
+
   return (
     <div className="min-h-svh bg-background lg:grid lg:grid-cols-[15rem_1fr]">
       <HomeSidebar h={navHandlers} onPix={() => setPixConfigOpen(true)} onSignOut={handleSignOut} />
@@ -370,31 +404,26 @@ export function Dashboard({
             <HomeMetaCard monthTotal={monthSummary.totalSales} isVisible={showBalance} />
           </div>
 
-          {/* INDICADORES (Hoje / Mês) */}
+          {/* INDICADORES (Hoje / Mês / Geral) */}
           <section className="mt-4">
             <div className="mb-2 flex items-center justify-between px-0.5">
               <h2 className="font-heading text-sm font-extrabold">Resumo</h2>
               <div className="inline-flex rounded-xl border border-border bg-muted p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setPeriod('dia')}
-                  aria-pressed={period === 'dia'}
-                  className={`rounded-lg px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
-                    period === 'dia' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  Hoje
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPeriod('mes')}
-                  aria-pressed={period === 'mes'}
-                  className={`rounded-lg px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
-                    period === 'mes' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  Mês
-                </button>
+                {PERIOD_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setPeriod(opt.key)}
+                    aria-pressed={period === opt.key}
+                    className={`rounded-lg px-3 py-1 text-xs font-bold transition-colors cursor-pointer ${
+                      period === opt.key
+                        ? 'bg-card text-foreground shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -403,15 +432,14 @@ export function Dashboard({
                 <div className="flex items-center gap-1.5">
                   <TrendingUp className="h-4 w-4 text-primary" />
                   <span className="text-[11px] font-extrabold uppercase tracking-wider text-primary">
-                    {period === 'dia' ? 'Vendas do dia' : 'Vendas do mês'}
+                    {salesLabel}
                   </span>
                 </div>
-                <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums">
-                  {mask(period === 'dia' ? summary.totalSales : monthSummary.totalSales)}
+                <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums whitespace-nowrap">
+                  {mask(periodSales)}
                 </p>
                 <p className="text-[11px] font-medium text-muted-foreground">
-                  {period === 'dia' ? summary.countSales : monthSummary.countSales} vendas ·{' '}
-                  {period === 'dia' ? summary.itemsSold : monthSummary.itemsSold} peças
+                  {periodCount} vendas · {periodItems} peças
                 </p>
               </div>
 
@@ -419,15 +447,13 @@ export function Dashboard({
                 <div className="flex items-center gap-1.5">
                   <DollarSign className="h-4 w-4 text-emerald-500" />
                   <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
-                    Lucro líquido
+                    {profitLabel}
                   </span>
                 </div>
-                <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">
-                  {mask(period === 'dia' ? summary.netProfit : monthSummary.netProfit)}
+                <p className="mt-1 font-heading text-2xl font-extrabold tabular-nums whitespace-nowrap text-emerald-600 dark:text-emerald-400">
+                  {mask(periodProfit)}
                 </p>
-                <p className="text-[11px] font-medium text-muted-foreground">
-                  Vendas − custos ({period === 'dia' ? 'dia' : 'mês'})
-                </p>
+                <p className="text-[11px] font-medium text-muted-foreground">{profitSub}</p>
               </div>
 
               <div className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4">
