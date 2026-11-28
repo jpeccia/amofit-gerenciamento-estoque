@@ -14,3 +14,5 @@ __v0_jsx-dev-runtime.ts
 node_modules
 .next/
 .DS_Store
+# Backups do banco (dados de clientes: nunca no git)
+backups/
