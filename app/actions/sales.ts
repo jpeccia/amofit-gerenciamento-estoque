@@ -12,7 +12,7 @@ import { randomUUID } from 'crypto'
 import { startOfDayBR, startOfMonthBR } from '@/lib/br-time'
 import { computeMetricsFromMovements } from '@/lib/sales-metrics'
 import { cashSchemaReady, exchangeSchemaReady } from '@/lib/db'
-import { recordPayment, voidPayments } from '@/lib/cash-ledger'
+import { ensureCashSessionOpen, recordPayment, voidPayments } from '@/lib/cash-ledger'
 import { restoreCreditUses } from '@/lib/store-credit'
 
 async function getUserId() {
@@ -379,6 +379,8 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
       }
     })
 
+    // Esqueceram de abrir o caixa? A primeira venda do dia abre sozinha
+    await ensureCashSessionOpen(userId)
     // Dinheiro recebido na hora, para o caixa (nunca impede a venda se falhar)
     for (const part of ledger) {
       await recordPayment({ userId, amount: part.amount, method: part.method, kind: 'venda', saleGroupId })
@@ -1365,6 +1367,7 @@ export async function markSaleAsPaid(saleId: number, amount?: number, method?: s
 
     // Fiado recebido: entra no caixa com a forma de pagamento informada
     if (receivedNow > 0.001) {
+      await ensureCashSessionOpen(userId)
       await recordPayment({
         userId,
         amount: receivedNow,

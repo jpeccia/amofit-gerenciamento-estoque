@@ -45,3 +45,6 @@ export function parseMoneyBR(value: string): number {
   const n = Number(normalized)
   return Number.isFinite(n) ? n : NaN
 }
+
+/** Nome gravado no caixa que abriu sozinho na 1a venda (a tela do Caixa mostra um aviso). */
+export const AUTO_OPENED_BY = 'Automático (1ª venda do dia)'

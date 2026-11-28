@@ -5,9 +5,51 @@
  * (or fiado payment) that called it still goes through — selling must never break
  * because of the drawer bookkeeping.
  */
-import { and, eq, isNull, or } from 'drizzle-orm'
+import { and, desc, eq, isNull, or, sql } from 'drizzle-orm'
 import { db, cashSchemaReady } from '@/lib/db'
-import { salePayments } from '@/lib/db/schema'
+import { cashClosures, cashSessions, salePayments } from '@/lib/db/schema'
+import { startOfDayBR } from '@/lib/br-time'
+import { AUTO_OPENED_BY } from '@/lib/cash-math'
+
+
+/**
+ * Esqueceram de abrir o caixa? Na primeira venda (ou recebimento) sem caixa aberto, abre
+ * um caixa do dia sozinho, com o fundo de troco igual ao valor contado no último
+ * fechamento (o dinheiro que ficou na gaveta). Assim o dia tem registro de caixa.
+ * Não mexe num caixa que já está aberto (nem num esquecido de outro dia).
+ */
+export async function ensureCashSessionOpen(userId: string): Promise<void> {
+  try {
+    if (!(await cashSchemaReady)) return
+    await db.transaction(async (tx) => {
+      // Duas vendas ao mesmo tempo não abrem dois caixas
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${'cash-open:' + userId}))`)
+      const [open] = await tx
+        .select({ id: cashSessions.id })
+        .from(cashSessions)
+        .where(and(eq(cashSessions.userId, userId), eq(cashSessions.status, 'open')))
+        .limit(1)
+      if (open) return
+      const [last] = await tx
+        .select({ countedCash: cashClosures.countedCash, closedAt: cashClosures.closedAt })
+        .from(cashClosures)
+        .where(eq(cashClosures.userId, userId))
+        .orderBy(desc(cashClosures.closedAt))
+        .limit(1)
+      // O caixa de hoje já foi fechado: não reabre sozinho (a conta do dia já foi conferida)
+      if (last && last.closedAt.getTime() >= startOfDayBR().getTime()) return
+      const opening = last?.countedCash != null ? Number(last.countedCash) : 0
+      await tx.insert(cashSessions).values({
+        userId,
+        openingAmount: (Math.round(opening * 100) / 100).toFixed(2),
+        openedByName: AUTO_OPENED_BY,
+        status: 'open',
+      })
+    })
+  } catch (err) {
+    logFailure('abrir o caixa do dia automaticamente', err)
+  }
+}
 
 function logFailure(action: string, err: unknown) {
   console.error(

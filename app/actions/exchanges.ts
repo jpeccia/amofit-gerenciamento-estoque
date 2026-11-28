@@ -7,7 +7,7 @@ import { and, eq, gte, isNull, sql } from 'drizzle-orm'
 import { auth } from '@/lib/auth'
 import { db, exchangeSchemaReady } from '@/lib/db'
 import { products, saleExchanges, sales, storeCredits } from '@/lib/db/schema'
-import { recordPayment } from '@/lib/cash-ledger'
+import { ensureCashSessionOpen, recordPayment } from '@/lib/cash-ledger'
 import { generateCreditCode } from '@/lib/store-credit'
 
 export type ExchangeSettle = 'Pix' | 'Cartão' | 'Dinheiro' | 'Vale-troca' | 'Fiado'
@@ -364,6 +364,7 @@ export async function registerExchange(input: ExchangeInput): Promise<ExchangeRe
 
     // Caixa: diferença paga agora (+) ou dinheiro devolvido (−), na forma escolhida
     if (out.cashDeltaCents !== 0 && out.settleUsed) {
+      await ensureCashSessionOpen(userId)
       await recordPayment({
         userId,
         amount: out.cashDeltaCents / 100,

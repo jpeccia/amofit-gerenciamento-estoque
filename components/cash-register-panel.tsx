@@ -22,7 +22,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { formatBRL, type CashClosure, type Movement, type Summary } from '@/lib/constants'
 import { getStorePixConfig } from '@/lib/pix-config'
-import { BILLS, cashDifference, countTotal, parseMoneyBR, round2 } from '@/lib/cash-math'
+import { AUTO_OPENED_BY, BILLS, cashDifference, countTotal, parseMoneyBR, round2 } from '@/lib/cash-math'
 import { generateCashClosurePDF } from '@/components/report-generator'
 import {
   openCashSession,
@@ -118,7 +118,14 @@ export function CashRegisterPanel({
   const timeline = useMemo(() => {
     const events: { at: Date; kind: 'open' | 'sale' | 'in' | 'out' | 'fiado'; title: string; detail: string; amount: number }[] = []
     if (session) {
-      events.push({ at: new Date(session.openedAt), kind: 'open', title: `Caixa aberto${session.openedByName ? ` por ${session.openedByName.split(' ')[0]}` : ''}`, detail: 'Fundo de troco', amount: session.openingAmount })
+      const auto = session.openedByName === AUTO_OPENED_BY
+      events.push({
+        at: new Date(session.openedAt),
+        kind: 'open',
+        title: auto ? 'Caixa aberto sozinho na 1ª venda' : `Caixa aberto${session.openedByName ? ` por ${session.openedByName.split(' ')[0]}` : ''}`,
+        detail: auto ? 'Fundo de troco do último fechamento' : 'Fundo de troco',
+        amount: session.openingAmount,
+      })
     }
     const dayStart = new Date(cashState.dayStart).getTime()
     const groups = new Map<string, Movement[]>()
@@ -463,6 +470,16 @@ export function CashRegisterPanel({
     return (
       <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
       <div className="flex flex-col gap-4">
+        {session?.openedByName === AUTO_OPENED_BY && (
+          <p className="flex items-start gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs font-semibold text-amber-800 dark:text-amber-300">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              O caixa não tinha sido aberto, então abriu sozinho na primeira venda (às {hhmm(session.openedAt)}), com fundo de troco de{' '}
+              {formatBRL(session.openingAmount)}: o valor contado no último fechamento. Se a gaveta tinha outro valor, acerte com
+              &quot;Colocar dinheiro&quot; ou &quot;Retirar dinheiro&quot;.
+            </span>
+          </p>
+        )}
         <div className="flex items-center justify-between gap-2">
           {statusPill}
           <span className="text-xs font-medium text-muted-foreground">Fundo {formatBRL(session?.openingAmount ?? 0)}</span>
