@@ -543,6 +543,9 @@ export function Dashboard({
             <QuickAction icon={<Package className="h-5 w-5" />} label="Ver produtos" sub="Tabela e estoque" onClick={() => setProductsListOpen(true)} />
           </section>
 
+          {/* INSIGHTS (mais para cima, antes das listas operacionais) */}
+          <Insights products={products} movements={allSales} />
+
           {/* LISTAS */}
           <RecentHistory
             movements={movements}
@@ -562,8 +565,6 @@ export function Dashboard({
           />
 
           <RecentMovements movements={movements} />
-
-          <Insights products={products} movements={allSales} />
         </main>
       </div>
 

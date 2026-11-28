@@ -53,7 +53,7 @@ export function StockList({
   const [selectedSize, setSelectedSize] = useState<string>('Todos')
   const [onlyMultiColor, setOnlyMultiColor] = useState(false)
   const [currentPage, setCurrentPage] = useState(1)
-  const itemsPerPage = 5
+  const itemsPerPage = 3
 
   const multiColorCount = useMemo(() => {
     return products.filter((p) => p.colors && p.colors.includes(',')).length
@@ -131,9 +131,9 @@ export function StockList({
   }
 
   return (
-    <section className="mt-8">
-      <div className="mb-4 flex items-center justify-between gap-2 flex-wrap">
-        <h2 className="font-heading text-lg font-bold text-brand-purple flex items-center flex-wrap gap-x-2 gap-y-1">
+    <section className="mt-6">
+      <div className="mb-3 flex items-center justify-between gap-2 flex-wrap">
+        <h2 className="font-heading text-base font-bold text-brand-purple flex items-center flex-wrap gap-x-2 gap-y-1">
           <span>Estoque</span>
           <span className="text-xs font-semibold text-muted-foreground">
             {filteredProducts.length} de {products.length}{' '}
@@ -173,7 +173,7 @@ export function StockList({
 
       {products.length > 0 && (
         <>
-          <div className="relative mb-4">
+          <div className="relative mb-3">
             <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <input
               id="estoque-busca"
@@ -181,11 +181,11 @@ export function StockList({
               placeholder="Buscar produto por nome..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-10 w-full rounded-xl border border-input bg-card pl-10 pr-4 text-sm font-medium text-foreground outline-none ring-offset-background transition-colors placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-9 w-full rounded-xl border border-input bg-card pl-10 pr-4 text-sm font-medium text-foreground outline-none ring-offset-background transition-colors placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
             />
           </div>
 
-          <div className="mb-6 flex flex-col gap-3">
+          <div className="mb-3 flex flex-col gap-2">
             <div className="flex flex-col gap-1.5">
               <span className="text-xs font-bold text-brand-purple/70 uppercase tracking-wider">
                 Categoria
@@ -194,7 +194,7 @@ export function StockList({
                 <Button
                   size="sm"
                   variant={selectedCategory === 'Todos' ? 'default' : 'outline'}
-                  className={`rounded-full h-8 px-3.5 text-xs font-semibold shrink-0 transition-all ${
+                  className={`rounded-full h-7 px-3 text-xs font-semibold shrink-0 transition-all ${
                     selectedCategory === 'Todos'
                       ? 'bg-primary text-primary-foreground font-bold shadow-sm'
                       : 'border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground'
@@ -208,7 +208,7 @@ export function StockList({
                     key={cat}
                     size="sm"
                     variant={selectedCategory === cat ? 'default' : 'outline'}
-                    className={`rounded-full h-8 px-3.5 text-xs font-semibold shrink-0 transition-all ${
+                    className={`rounded-full h-7 px-3 text-xs font-semibold shrink-0 transition-all ${
                       selectedCategory === cat
                         ? 'bg-primary text-primary-foreground font-bold shadow-sm'
                         : 'border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground'
@@ -229,7 +229,7 @@ export function StockList({
                 <Button
                   size="sm"
                   variant={selectedSize === 'Todos' ? 'default' : 'outline'}
-                  className={`rounded-full h-8 px-3.5 text-xs font-semibold shrink-0 transition-all ${
+                  className={`rounded-full h-7 px-3 text-xs font-semibold shrink-0 transition-all ${
                     selectedSize === 'Todos'
                       ? 'bg-primary text-primary-foreground font-bold shadow-sm'
                       : 'border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground'
@@ -243,7 +243,7 @@ export function StockList({
                     key={size}
                     size="sm"
                     variant={selectedSize === size ? 'default' : 'outline'}
-                    className={`rounded-full h-8 px-3.5 text-xs font-semibold shrink-0 transition-all ${
+                    className={`rounded-full h-7 px-3 text-xs font-semibold shrink-0 transition-all ${
                       selectedSize === size
                         ? 'bg-primary text-primary-foreground font-bold shadow-sm'
                         : 'border-border text-muted-foreground hover:bg-muted/50 hover:text-foreground'
@@ -276,7 +276,7 @@ export function StockList({
                   <Button
                     size="sm"
                     variant={onlyMultiColor ? 'default' : 'outline'}
-                    className={`rounded-full h-8 px-3.5 text-xs font-semibold transition-all cursor-pointer ${
+                    className={`rounded-full h-7 px-3 text-xs font-semibold transition-all cursor-pointer ${
                       onlyMultiColor
                         ? 'bg-purple-600 hover:bg-purple-700 text-white font-bold shadow-sm'
                         : 'border-purple-300 text-purple-700 dark:text-purple-300 dark:border-purple-800 hover:bg-purple-50 dark:hover:bg-purple-950/40'
@@ -312,7 +312,7 @@ export function StockList({
         </div>
       ) : (
         <>
-          <ul className="grid grid-cols-1 gap-3">
+          <ul className="grid grid-cols-1 gap-2">
             {paginatedProducts.map((product) => (
               <ProductCard
                 key={product.id}
@@ -325,7 +325,7 @@ export function StockList({
           </ul>
 
           {totalPages > 1 && (
-            <div className="flex items-center justify-between border-t border-border/60 pt-4 mt-4">
+            <div className="flex items-center justify-between border-t border-border/60 pt-3 mt-3">
               <p className="text-xs text-muted-foreground font-semibold">
                 Página {currentPage} de {totalPages}
               </p>
@@ -406,7 +406,7 @@ const ProductCard = memo(function ProductCard({
   }
 
   return (
-    <li className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 rounded-2xl bg-card p-4 shadow-sm ring-1 ring-border">
+    <li className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl bg-card px-4 py-2.5 shadow-sm ring-1 ring-border">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <p className="truncate font-semibold text-foreground">
@@ -427,7 +427,7 @@ const ProductCard = memo(function ProductCard({
             </Badge>
           )}
         </div>
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
+        <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
           {product.sku && (
             <>
               <span className="text-xs bg-muted px-1.5 py-0.5 rounded font-mono font-semibold text-muted-foreground">
@@ -466,7 +466,7 @@ const ProductCard = memo(function ProductCard({
             </>
           )}
         </div>
-        <p className="mt-1 text-xs">
+        <p className="mt-0.5 text-[11px]">
           {product.quantity === 0 ? (
             <span className="font-semibold text-destructive">
               Esgotado (0 un. em estoque)
@@ -487,7 +487,7 @@ const ProductCard = memo(function ProductCard({
         <Button
           size="icon"
           variant="outline"
-          className="h-9 w-9 rounded-full hover:bg-muted"
+          className="h-8 w-8 rounded-full hover:bg-muted"
           onClick={() => handleAdjust(-1)}
           disabled={isPending || product.quantity === 0}
           aria-label={`Diminuir estoque de ${product.name}`}
@@ -499,7 +499,7 @@ const ProductCard = memo(function ProductCard({
         </span>
         <Button
           size="icon"
-          className="h-9 w-9 rounded-full bg-brand-purple text-brand-purple-foreground hover:bg-brand-purple/90"
+          className="h-8 w-8 rounded-full bg-brand-purple text-brand-purple-foreground hover:bg-brand-purple/90"
           onClick={() => handleAdjust(1)}
           disabled={isPending}
           aria-label={`Aumentar estoque de ${product.name}`}
@@ -509,7 +509,7 @@ const ProductCard = memo(function ProductCard({
         <Button
           size="icon"
           variant="ghost"
-          className="h-9 w-9 rounded-full text-muted-foreground hover:text-brand-purple hover:bg-brand-purple/10"
+          className="h-8 w-8 rounded-full text-muted-foreground hover:text-brand-purple hover:bg-brand-purple/10"
           onClick={() => onEditClick(product)}
           disabled={isPending}
           aria-label={`Editar ${product.name}`}
@@ -519,7 +519,7 @@ const ProductCard = memo(function ProductCard({
         <Button
           size="icon"
           variant="ghost"
-          className="h-9 w-9 rounded-full text-muted-foreground hover:text-destructive hover:bg-destructive/10"
+          className="h-8 w-8 rounded-full text-muted-foreground hover:text-destructive hover:bg-destructive/10"
           onClick={handleDelete}
           disabled={isPending}
           aria-label={`Remover ${product.name}`}

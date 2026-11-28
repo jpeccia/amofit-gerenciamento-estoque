@@ -1,7 +1,12 @@
-import { useMemo } from 'react'
+'use client'
+
+import { useEffect, useMemo, useState } from 'react'
 import { ShoppingBag, Undo2, Package, TrendingDown } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
 import { formatBRL, type Movement } from '@/lib/constants'
+
+const ITEMS_PER_PAGE = 3
 
 /**
  * Format a Date object or timestamp to a readable date/time string.
@@ -19,26 +24,39 @@ function formatTime(date: Date): string {
 }
 
 /**
- * Renders a full audit trail of recent movements (sales, returns, restocks, adjustments).
- * Heading is styled in deep brand purple.
+ * Renders the audit trail of recent movements (sales, returns, restocks, adjustments),
+ * paginated 3 per page to keep the home compact.
  *
  * @param props Component properties containing movements list.
  * @returns The rendered React element.
  */
 export function RecentMovements({ movements }: { movements: Movement[] }) {
   const recentList = useMemo(() => movements.slice(0, 20), [movements])
+  const [page, setPage] = useState(1)
+
+  const totalPages = Math.max(1, Math.ceil(recentList.length / ITEMS_PER_PAGE))
+
+  // Keep the page valid when the list shrinks (e.g. after undoing a movement)
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages)
+  }, [page, totalPages])
+
+  const pageItems = useMemo(() => {
+    const start = (page - 1) * ITEMS_PER_PAGE
+    return recentList.slice(start, start + ITEMS_PER_PAGE)
+  }, [recentList, page])
 
   if (recentList.length === 0) {
     return null
   }
 
   return (
-    <section className="mt-8">
-      <h2 className="mb-3 font-heading text-lg font-bold text-brand-purple">
+    <section className="mt-6">
+      <h2 className="mb-2 font-heading text-base font-bold text-brand-purple">
         Movimentações recentes
       </h2>
       <ul className="overflow-hidden rounded-2xl bg-card shadow-sm ring-1 ring-border">
-        {recentList.map((m, i) => {
+        {pageItems.map((m, i) => {
           const isSale = m.type === 'sale'
           const isReturn = m.type === 'return'
           const isRestock = m.type === 'restock'
@@ -66,12 +84,12 @@ export function RecentMovements({ movements }: { movements: Movement[] }) {
           return (
             <li
               key={m.id}
-              className={`flex items-center gap-3 p-4 ${
+              className={`flex items-center gap-3 px-4 py-2.5 ${
                 i !== 0 ? 'border-t border-border' : ''
               }`}
             >
               <span
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ${iconClass}`}
+                className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${iconClass}`}
               >
                 {iconElement}
               </span>
@@ -84,13 +102,13 @@ export function RecentMovements({ movements }: { movements: Movement[] }) {
                     {m.color ? ` (${m.color})` : ''}
                   </span>
                 </p>
-                <p className="text-xs text-muted-foreground">
+                <p className="text-[11px] text-muted-foreground">
                   {formatTime(m.createdAt)} · {m.quantity} un.
                   {isSale ? ` · ${m.paymentMethod}` : ''}
                 </p>
               </div>
               {isSale ? (
-                <span className="shrink-0 font-heading text-sm font-bold text-foreground">
+                <span className="shrink-0 font-heading text-sm font-bold text-foreground tabular-nums">
                   {formatBRL(Number(m.total))}
                 </span>
               ) : isReturn ? (
@@ -114,6 +132,34 @@ export function RecentMovements({ movements }: { movements: Movement[] }) {
           )
         })}
       </ul>
+
+      {totalPages > 1 && (
+        <div className="mt-2 flex items-center justify-between">
+          <p className="text-xs font-semibold text-muted-foreground">
+            Página {page} de {totalPages}
+          </p>
+          <div className="flex gap-1.5">
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page === 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="h-7 rounded-lg border-border text-xs font-bold"
+            >
+              Anterior
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={page === totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="h-7 rounded-lg border-border text-xs font-bold"
+            >
+              Próximo
+            </Button>
+          </div>
+        </div>
+      )}
     </section>
   )
 }
