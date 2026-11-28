@@ -17,13 +17,6 @@ import {
   AlertTriangle,
   RefreshCw,
 } from 'lucide-react'
-import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogDescription,
-} from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -42,43 +35,51 @@ import {
 const OUT_REASONS = ['Levar ao banco', 'Pagar fornecedor', 'Pagar conta da loja', 'Outro']
 const IN_REASONS = ['Mais troco (moedas)', 'Dinheiro do banco', 'Outro']
 
+// Horários sempre no fuso da loja: a página é gerada no servidor (UTC) e depois no aparelho
+const TZ = 'America/Sao_Paulo'
 function hhmm(d: Date | string): string {
-  return new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit' }).format(new Date(d))
+  return new Intl.DateTimeFormat('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: TZ }).format(new Date(d))
 }
 function ddmm(d: Date | string): string {
-  return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit' }).format(new Date(d))
+  return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: '2-digit', timeZone: TZ }).format(new Date(d))
 }
 
 type Mode = 'dia' | 'fechar'
 
 /**
- * Caixa (conceito "Fechamento guiado"): abrir com fundo de troco, retirar/colocar dinheiro
- * durante o dia e fechar em 3 passos (conferir recebimentos, contar a gaveta, confirmar).
+ * Caixa (conceito "Fechamento guiado"), como conteúdo da página /caixa: abrir com fundo de
+ * troco, retirar/colocar dinheiro durante o dia e fechar em 3 passos (conferir recebimentos,
+ * contar a gaveta, confirmar).
  */
-export function CashRegisterDialog({
-  open,
-  onOpenChange,
+export function CashRegisterPanel({
   summary,
   cashState,
   todayMovements,
   cashClosures,
+  onExit,
+  initialTab = 'hoje',
 }: {
-  open: boolean
-  onOpenChange: (open: boolean) => void
   /** Vendas do dia (mesmos números da home). */
   summary: Summary
   cashState: CashState
   /** Movimentações recentes (para a linha do tempo do dia). */
   todayMovements: Movement[]
   cashClosures: CashClosure[]
+  /** Voltar para a home. */
+  onExit: () => void
+  /** Aba inicial (Relatórios abre direto em "Fechamentos anteriores"). */
+  initialTab?: 'hoje' | 'historico'
 }) {
   const router = useRouter()
-  const [tab, setTab] = useState<'hoje' | 'historico'>('hoje')
-  const [mode, setMode] = useState<Mode>('dia')
+  const [tab, setTab] = useState<'hoje' | 'historico'>(initialTab)
+  // Caixa esquecido aberto de outro dia: já começa no fechamento
+  const [mode, setMode] = useState<Mode>(cashState.stale ? 'fechar' : 'dia')
   const [busy, setBusy] = useState(false)
 
   // Abrir
-  const [fundo, setFundo] = useState('')
+  const [fundo, setFundo] = useState(
+    cashState.suggestedOpening != null ? cashState.suggestedOpening.toFixed(2).replace('.', ',') : ''
+  )
   const [checklist, setChecklist] = useState({ maquininha: false, internet: false })
 
   // Retirar / colocar
@@ -97,25 +98,15 @@ export function CashRegisterDialog({
 
   const session = cashState.session
 
-  // Ao abrir a janela: estado limpo e, se o caixa é de outro dia, já vai para o fechamento
   useEffect(() => {
-    if (!open) return
-    setTab('hoje')
-    setMode(cashState.stale ? 'fechar' : 'dia')
-    setFundo(cashState.suggestedOpening != null ? cashState.suggestedOpening.toFixed(2).replace('.', ',') : '')
-    setMove(null)
-    setMoveValue('')
-    setMoveReason('')
-    setChecks({ pix: false, cartao: false, fiado: false })
-    setBills({})
-    setCoins('')
-    setTypeTotal(false)
-    setTypedTotal('')
-    setNotes('')
-    setClosed(null)
-  }, [open, cashState.stale, cashState.suggestedOpening])
+    if (cashState.stale) setMode('fechar')
+  }, [cashState.stale])
 
-  const pixConfigured = useMemo(() => (open ? !!getStorePixConfig().key : false), [open])
+  // A chave Pix fica salva no aparelho: só dá para ler depois de carregar no navegador
+  const [pixConfigured, setPixConfigured] = useState(false)
+  useEffect(() => {
+    setPixConfigured(!!getStorePixConfig().key)
+  }, [])
 
   const counted = typeTotal ? parseMoneyBR(typedTotal) : countTotal(bills, parseMoneyBR(coins))
   const hasCount = typeTotal ? !Number.isNaN(counted) : Object.values(bills).some((q) => q > 0) || parseMoneyBR(coins) > 0
@@ -328,7 +319,7 @@ export function CashRegisterDialog({
         <div className="flex items-center justify-between gap-2">
           {statusPill}
           <span className="text-xs font-medium text-muted-foreground">
-            {new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' }).format(new Date())}
+            {new Intl.DateTimeFormat('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit', timeZone: TZ }).format(new Date())}
           </span>
         </div>
         <div>
@@ -470,6 +461,7 @@ export function CashRegisterDialog({
 
   function renderDay() {
     return (
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)]">
       <div className="flex flex-col gap-4">
         <div className="flex items-center justify-between gap-2">
           {statusPill}
@@ -499,8 +491,9 @@ export function CashRegisterDialog({
           <Lock className="h-4 w-4" />
           Começar fechamento
         </Button>
+      </div>
 
-        <div className="flex flex-col">
+        <div className="flex flex-col rounded-2xl border border-border bg-card p-4 shadow-sm">
           <span className="mb-1 text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">Movimentos de hoje</span>
           {timeline.length === 0 ? (
             <p className="py-4 text-center text-xs text-muted-foreground">Nada registrado ainda.</p>
@@ -555,7 +548,9 @@ export function CashRegisterDialog({
           <span className="h-1.5 flex-1 rounded-full bg-border" />
         </div>
 
-        <section className="flex flex-col gap-2">
+        {/* No PC os 3 passos ficam lado a lado */}
+        <div className="grid items-start gap-5 lg:grid-cols-3">
+        <section className="flex flex-col gap-2 lg:rounded-2xl lg:border lg:border-border lg:bg-card lg:p-4 lg:shadow-sm">
           <div className="flex items-center gap-2">
             <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-brand-purple font-heading text-xs font-extrabold text-brand-purple-foreground">1</span>
             <h3 className="font-heading text-sm font-extrabold">Confira os recebimentos</h3>
@@ -566,7 +561,7 @@ export function CashRegisterDialog({
           <CheckRow k="fiado" title={`Fiado · ${formatBRL(cashState.newFiado.total)}`} sub={`${cashState.newFiado.count} ${cashState.newFiado.count === 1 ? 'venda' : 'vendas'} a receber feitas hoje`} />
         </section>
 
-        <section className="flex flex-col gap-2">
+        <section className="flex flex-col gap-2 lg:rounded-2xl lg:border lg:border-border lg:bg-card lg:p-4 lg:shadow-sm">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-brand-purple font-heading text-xs font-extrabold text-brand-purple-foreground">2</span>
@@ -637,7 +632,7 @@ export function CashRegisterDialog({
           )}
         </section>
 
-        <section className="flex flex-col gap-2">
+        <section className="flex flex-col gap-2 lg:rounded-2xl lg:border lg:border-border lg:bg-card lg:p-4 lg:shadow-sm">
           <div className="flex items-center gap-2">
             <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-brand-purple font-heading text-xs font-extrabold text-brand-purple-foreground">3</span>
             <h3 className="font-heading text-sm font-extrabold">Confirme o fechamento</h3>
@@ -665,6 +660,7 @@ export function CashRegisterDialog({
             </Button>
           </div>
         </section>
+        </div>
       </div>
     )
   }
@@ -692,8 +688,8 @@ export function CashRegisterDialog({
             <FileText className="h-4 w-4" />
             Baixar comprovante (PDF)
           </Button>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} className="h-11 font-bold">
-            Fechar janela
+          <Button type="button" variant="outline" onClick={onExit} className="h-11 font-bold">
+            Voltar ao início
           </Button>
         </div>
         <p className="text-[11px] text-muted-foreground">Amanhã, abra o caixa com o dinheiro que ficou na gaveta.</p>
@@ -743,20 +739,22 @@ export function CashRegisterDialog({
     )
   }
 
+  // Telas de uma coluna (abrir, fechado, histórico) ficam numa largura confortável de ler
+  const narrow = tab === 'historico' || !!closed || !cashState.available || !session
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto p-4 sm:max-w-xl sm:p-6">
-        <DialogHeader>
-          <div className="flex items-center gap-2">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
-              <Receipt className="h-5 w-5" />
-            </div>
-            <div>
-              <DialogTitle>Caixa</DialogTitle>
-              <DialogDescription>Abrir, acompanhar o dia e fechar conferindo a gaveta.</DialogDescription>
-            </div>
+    <div className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <Receipt className="h-5 w-5" />
           </div>
-          <div className="mt-2 inline-flex self-start rounded-xl border border-border bg-muted p-0.5">
+          <div>
+            <h1 className="font-heading text-xl font-extrabold">Caixa</h1>
+            <p className="text-xs text-muted-foreground">Abrir, acompanhar o dia e fechar conferindo a gaveta.</p>
+          </div>
+        </div>
+        <div className="inline-flex rounded-xl border border-border bg-muted p-0.5">
             {([
               ['hoje', 'Caixa de hoje'],
               ['historico', 'Fechamentos anteriores'],
@@ -771,23 +769,22 @@ export function CashRegisterDialog({
                 {label}
               </button>
             ))}
-          </div>
-        </DialogHeader>
-
-        <div className="mt-2">
-          {tab === 'historico'
-            ? renderHistory()
-            : closed
-              ? renderClosed(closed)
-              : !cashState.available
-                ? renderNotReady()
-                : !session
-                  ? renderOpen()
-                  : mode === 'fechar'
-                    ? renderClose()
-                    : renderDay()}
         </div>
-      </DialogContent>
-    </Dialog>
+      </div>
+
+      <div className={narrow ? 'w-full max-w-xl' : 'w-full'}>
+        {tab === 'historico'
+          ? renderHistory()
+          : closed
+            ? renderClosed(closed)
+            : !cashState.available
+              ? renderNotReady()
+              : !session
+                ? renderOpen()
+                : mode === 'fechar'
+                  ? renderClose()
+                  : renderDay()}
+      </div>
+    </div>
   )
 }

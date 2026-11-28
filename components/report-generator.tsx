@@ -3,7 +3,7 @@
 import jsPDF from 'jspdf'
 import autoTable from 'jspdf-autotable'
 import { formatBRL, type Movement, type Product, type CashClosure } from '@/lib/constants'
-import type { AnalysisReport } from '@/lib/analytics'
+import type { AnalysisReport, FiadosResumo, TopProduct } from '@/lib/analytics'
 
 /**
  * Formats a Date to a full Brazilian date/time string.
@@ -1265,4 +1265,100 @@ export function generateAnalysisCSV(report: AnalysisReport): void {
   link.click()
   document.body.removeChild(link)
   URL.revokeObjectURL(url)
+}
+
+/** Cabeçalho roxo padrão dos relatórios curtos. */
+function simpleHeader(doc: jsPDF, title: string, subtitle: string): number {
+  const pageWidth = doc.internal.pageSize.getWidth()
+  doc.setFillColor(...PURPLE)
+  doc.rect(0, 0, pageWidth, 34, 'F')
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(18)
+  doc.setTextColor(...WHITE)
+  doc.text('AMÔFIT', 14, 16)
+  doc.setFontSize(10)
+  doc.setFont('helvetica', 'normal')
+  doc.text(title, 14, 24)
+  doc.setFontSize(8)
+  doc.setTextColor(230, 220, 250)
+  doc.text(subtitle, 14, 30)
+  doc.text(`Emitido em: ${formatFullDate(new Date())}`, pageWidth - 14, 24, { align: 'right' })
+  return 44
+}
+
+function simpleFooter(doc: jsPDF, label: string): void {
+  const pageWidth = doc.internal.pageSize.getWidth()
+  const totalPages = doc.getNumberOfPages()
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i)
+    doc.setFont('helvetica', 'normal')
+    doc.setFontSize(7)
+    doc.setTextColor(...GRAY)
+    doc.text(`AMÔFIT — SE AME. SE MOVA. — ${label} — Página ${i} de ${totalPages}`, pageWidth / 2, doc.internal.pageSize.getHeight() - 7, {
+      align: 'center',
+    })
+  }
+}
+
+/**
+ * Lista de cobrança: todos os fiados em aberto por cliente, do maior para o menor,
+ * com a data da compra mais antiga em aberto.
+ */
+export function generateFiadosPDF(fiados: FiadosResumo): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+  const pageWidth = doc.internal.pageSize.getWidth()
+  const startY = simpleHeader(doc, 'FIADOS PARA COBRAR', `${fiados.clients} clientes · ${formatBRL(fiados.total)} em aberto`)
+  autoTable(doc, {
+    startY,
+    head: [['Cliente', 'Em aberto desde', 'Valor em aberto']],
+    body:
+      fiados.rows.length > 0
+        ? fiados.rows.map((r) => [r.name, formatShortDate(r.since), formatBRL(r.remaining)])
+        : [['Nenhum fiado em aberto', '—', formatBRL(0)]],
+    theme: 'striped',
+    margin: { left: 14, right: 14 },
+    headStyles: { fillColor: AMBER, textColor: WHITE, fontStyle: 'bold', fontSize: 9 },
+    bodyStyles: { fontSize: 9, textColor: DARK },
+    alternateRowStyles: { fillColor: [255, 251, 242] },
+    columnStyles: { 0: { fontStyle: 'bold' }, 1: { halign: 'center' }, 2: { halign: 'right', fontStyle: 'bold', textColor: [180, 80, 0] } },
+  })
+  const y = (doc as any).lastAutoTable.finalY + 6
+  doc.setFont('helvetica', 'bold')
+  doc.setFontSize(10)
+  doc.setTextColor(180, 80, 0)
+  doc.text(`TOTAL A RECEBER: ${formatBRL(fiados.total)}`, pageWidth - 14, y, { align: 'right' })
+  simpleFooter(doc, 'Fiados para cobrar')
+  doc.save(`fiados_para_cobrar_${new Date().toISOString().slice(0, 10)}.pdf`)
+}
+
+/**
+ * Ranking de produtos mais vendidos no período escolhido (peças e faturamento).
+ */
+export function generateTopProductsPDF(rows: TopProduct[], periodTitle: string): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' })
+  const totalQty = rows.reduce((s, r) => s + r.qty, 0)
+  const totalRevenue = rows.reduce((s, r) => s + r.revenue, 0)
+  const startY = simpleHeader(doc, `MAIS VENDIDOS — ${periodTitle.toUpperCase()}`, `${rows.length} produtos · ${totalQty} peças · ${formatBRL(totalRevenue)}`)
+  autoTable(doc, {
+    startY,
+    head: [['#', 'Produto', 'Peças', '% das peças', 'Faturamento']],
+    body:
+      rows.length > 0
+        ? rows.map((r, i) => [
+            String(i + 1),
+            r.name,
+            `${r.qty} un.`,
+            totalQty > 0 ? `${((r.qty / totalQty) * 100).toFixed(1).replace('.', ',')}%` : '0%',
+            formatBRL(r.revenue),
+          ])
+        : [['—', 'Sem vendas no período', '0', '0%', formatBRL(0)]],
+    theme: 'striped',
+    margin: { left: 14, right: 14 },
+    headStyles: { fillColor: PURPLE, textColor: WHITE, fontStyle: 'bold', fontSize: 9 },
+    bodyStyles: { fontSize: 9, textColor: DARK },
+    alternateRowStyles: { fillColor: [250, 246, 255] },
+    columnStyles: { 0: { cellWidth: 10, halign: 'center' }, 2: { halign: 'center' }, 3: { halign: 'center' }, 4: { halign: 'right', fontStyle: 'bold' } },
+  })
+  simpleFooter(doc, `Mais vendidos — ${periodTitle}`)
+  doc.save(`mais_vendidos_${periodSlug(periodTitle)}.pdf`)
 }

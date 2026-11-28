@@ -12,6 +12,7 @@ import {
   Lightbulb,
   AlertCircle,
   ChevronRight,
+  Receipt,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { formatBRL, type Movement, type Product } from '@/lib/constants'
@@ -34,7 +35,11 @@ import {
   generateAnalysisCSV,
   generateReportPDF,
   generateProductsInventoryPDF,
+  generateFullCSV,
+  generateFiadosPDF,
+  generateTopProductsPDF,
 } from '@/components/report-generator'
+import { useRouter } from 'next/navigation'
 
 function fmtPct(p: number): string {
   return `${Math.abs(p).toFixed(1).replace('.', ',')}%`
@@ -69,6 +74,7 @@ export function ReportsAnalysis({
   onOpenFiados?: () => void
   onOpenProducts?: () => void
 }) {
+  const router = useRouter()
   const now = useMemo(() => new Date(), [])
   const [period, setPeriod] = useState<PeriodKey>('mes')
   const [compare, setCompare] = useState(true)
@@ -185,6 +191,126 @@ export function ReportsAnalysis({
     return list
   }, [sales, returns, stock, fiados])
 
+  // Relatórios prontos: um card por tipo, com o que vem dentro e o alcance de cada um
+  const reportCards: {
+    key: string
+    icon: typeof FileText
+    tone: string
+    title: string
+    desc: string
+    scope: string
+    usesPeriod: boolean
+    actions: { label: string; kind: 'pdf' | 'xls' | 'link'; run: () => void }[]
+  }[] = [
+    {
+      key: 'vendas',
+      icon: BarChart3,
+      tone: 'bg-brand-purple/10 text-brand-purple',
+      title: 'Vendas do período',
+      desc: 'Números com comparação, vendas ao longo do período, mais vendidos, pagamentos e a lista de vendas.',
+      scope: spec.title,
+      usesPeriod: true,
+      actions: [
+        { label: 'PDF', kind: 'pdf', run: downloadPDF },
+        { label: 'Planilha', kind: 'xls', run: downloadCSV },
+      ],
+    },
+    {
+      key: 'fiados',
+      icon: Wallet,
+      tone: 'bg-amber-500/10 text-amber-600',
+      title: 'Fiados para cobrar',
+      desc: 'Quem deve, quanto e desde quando, do maior para o menor valor.',
+      scope: `todos em aberto · ${fiados.clients} ${fiados.clients === 1 ? 'cliente' : 'clientes'}`,
+      usesPeriod: false,
+      actions: [
+        {
+          label: 'PDF',
+          kind: 'pdf',
+          run: () => {
+            generateFiadosPDF(fiados)
+            toast.success('Lista de fiados gerada!')
+          },
+        },
+      ],
+    },
+    {
+      key: 'mais-vendidos',
+      icon: Trophy,
+      tone: 'bg-primary/10 text-primary',
+      title: 'Mais vendidos',
+      desc: 'Ranking de produtos por peças vendidas, com a participação e o faturamento de cada um.',
+      scope: spec.title,
+      usesPeriod: true,
+      actions: [
+        {
+          label: 'PDF',
+          kind: 'pdf',
+          run: () => {
+            generateTopProductsPDF(topProducts(curSales, 200), spec.title)
+            toast.success('Ranking de mais vendidos gerado!')
+          },
+        },
+      ],
+    },
+    {
+      key: 'estoque',
+      icon: Package,
+      tone: 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
+      title: 'Estoque / inventário',
+      desc: 'Peças por categoria e por tamanho, com valor de venda, custo e a lista para conferência.',
+      scope: 'posição de hoje',
+      usesPeriod: false,
+      actions: [
+        {
+          label: 'PDF',
+          kind: 'pdf',
+          run: () => {
+            generateProductsInventoryPDF(products)
+            toast.success('Inventário gerado!')
+          },
+        },
+      ],
+    },
+    {
+      key: 'caixa',
+      icon: Receipt,
+      tone: 'bg-primary/10 text-primary',
+      title: 'Fechamentos de caixa',
+      desc: 'Comprovante de cada fechamento, com a conferência da gaveta e a contagem.',
+      scope: 'na página do Caixa',
+      usesPeriod: false,
+      actions: [{ label: 'Abrir', kind: 'link', run: () => router.push('/caixa?aba=historico') }],
+    },
+    {
+      key: 'geral',
+      icon: FileText,
+      tone: 'bg-muted text-foreground',
+      title: 'Relatório geral completo',
+      desc: 'Tudo desde o início: indicadores, fiados, todas as vendas e o estoque.',
+      scope: 'todo o tempo',
+      usesPeriod: false,
+      actions: [
+        {
+          label: 'PDF',
+          kind: 'pdf',
+          run: () => {
+            generateReportPDF(sales, products, returns)
+            toast.success('Relatório geral gerado!')
+          },
+        },
+        {
+          label: 'Planilha',
+          kind: 'xls',
+          run: () => {
+            generateFullCSV(sales, products)
+            toast.success('Planilha completa gerada!')
+          },
+        },
+      ],
+    },
+  ]
+
   const downloadButtons = (
     <div className="flex gap-2">
       <button
@@ -294,6 +420,66 @@ export function ReportsAnalysis({
                 Todo o tempo não tem período anterior para comparar
               </span>
             )}
+          </div>
+        </div>
+
+        {/* Relatórios prontos */}
+        <div className="rounded-2xl border border-border bg-card p-3.5 shadow-sm">
+          <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-2">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">Relatórios prontos</span>
+            <span className="text-[11px] font-medium text-muted-foreground">
+              Os marcados com o período usam o período escolhido acima.
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+            {reportCards.map((r) => {
+              const Icon = r.icon
+              return (
+                <div key={r.key} className="flex flex-col gap-2 rounded-xl border border-border bg-background p-3">
+                  <div className="flex items-start gap-2.5">
+                    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${r.tone}`}>
+                      <Icon className="h-[18px] w-[18px]" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-extrabold">{r.title}</span>
+                      <span
+                        className={`mt-0.5 inline-block max-w-full truncate rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          r.usesPeriod ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
+                        }`}
+                      >
+                        {r.scope}
+                      </span>
+                    </span>
+                  </div>
+                  <p className="text-[11.5px] leading-snug text-muted-foreground">{r.desc}</p>
+                  <div className="mt-auto flex gap-2">
+                    {r.actions.map((a) => (
+                      <button
+                        key={a.label}
+                        type="button"
+                        onClick={a.run}
+                        className={`flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border text-xs font-bold transition-colors cursor-pointer ${
+                          a.kind === 'pdf'
+                            ? 'border-brand-purple/30 text-brand-purple hover:bg-brand-purple/10'
+                            : a.kind === 'xls'
+                              ? 'border-emerald-500/30 text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400'
+                              : 'border-border text-foreground hover:bg-muted/60'
+                        }`}
+                      >
+                        {a.kind === 'pdf' ? (
+                          <FileText className="h-3.5 w-3.5" />
+                        ) : a.kind === 'xls' ? (
+                          <FileSpreadsheet className="h-3.5 w-3.5" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        )}
+                        {a.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )
+            })}
           </div>
         </div>
 
@@ -581,33 +767,6 @@ export function ReportsAnalysis({
             </li>
           ))}
         </ul>
-      </div>
-
-      {/* Outros relatórios */}
-      <div className="mt-3 flex flex-wrap items-center gap-2">
-        <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">Outros relatórios</span>
-        <button
-          type="button"
-          onClick={() => {
-            generateReportPDF(sales, products, returns)
-            toast.success('Relatório geral gerado!')
-          }}
-          className="flex h-8 items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-xs font-bold text-foreground hover:bg-muted/50 cursor-pointer"
-        >
-          <FileText className="h-3.5 w-3.5" />
-          Geral completo (PDF)
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            generateProductsInventoryPDF(products)
-            toast.success('Inventário gerado!')
-          }}
-          className="flex h-8 items-center gap-1.5 rounded-xl border border-border bg-card px-3 text-xs font-bold text-foreground hover:bg-muted/50 cursor-pointer"
-        >
-          <Package className="h-3.5 w-3.5" />
-          Inventário de estoque (PDF)
-        </button>
       </div>
     </section>
   )

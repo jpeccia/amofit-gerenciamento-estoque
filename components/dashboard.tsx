@@ -22,7 +22,6 @@ import { StockList } from '@/components/stock-list'
 import { RecentMovements } from '@/components/recent-movements'
 import { ReportsAnalysis } from '@/components/reports-analysis'
 import { ReceivePaymentDialog, type ReceiveTarget } from '@/components/receive-payment-dialog'
-import type { CashState } from '@/app/actions/cash'
 import { RecentHistory } from '@/components/recent-history'
 import { SaleDialog } from '@/components/sale-dialog'
 import { ReturnDialog } from '@/components/return-dialog'
@@ -31,7 +30,6 @@ import { ProductsListDialog } from '@/components/products-list-dialog'
 import { EditProductDialog } from '@/components/edit-product-dialog'
 import { EditSaleDialog } from '@/components/edit-sale-dialog'
 import { PixConfigDialog } from '@/components/pix-config-dialog'
-import { CashRegisterDialog } from '@/components/cash-register-dialog'
 import { HomeSidebar, HomeBottomNav } from '@/components/home-nav'
 import { HomeMetaCard } from '@/components/home-meta-card'
 import {
@@ -42,7 +40,7 @@ import {
   updateSale,
 } from '@/app/actions/sales'
 import { createProduct, adjustStock, deleteProduct, updateProduct } from '@/app/actions/products'
-import { formatBRL, type CashClosure, type Movement, type Product, type Summary } from '@/lib/constants'
+import { formatBRL, type Movement, type Product, type Summary } from '@/lib/constants'
 
 const BALANCE_KEY = 'amofit_show_balance'
 const LOW_STOCK_THRESHOLD = 1
@@ -77,8 +75,6 @@ export function Dashboard({
   movements,
   allSales,
   allReturns = [],
-  cashClosures = [],
-  cashState,
 }: {
   userName: string
   products: Product[]
@@ -88,8 +84,6 @@ export function Dashboard({
   movements: Movement[]
   allSales: Movement[]
   allReturns?: Movement[]
-  cashClosures?: CashClosure[]
-  cashState: CashState
 }) {
   const router = useRouter()
   const [saleOpen, setSaleOpen] = useState(false)
@@ -101,7 +95,6 @@ export function Dashboard({
   const [editSale, setEditSale] = useState<Movement | null>(null)
   const [editSaleOpen, setEditSaleOpen] = useState(false)
   const [pixConfigOpen, setPixConfigOpen] = useState(false)
-  const [cashRegisterOpen, setCashRegisterOpen] = useState(false)
   const [showBalance, setShowBalance] = useState(true)
   const [period, setPeriod] = useState<Period>('geral')
 
@@ -111,6 +104,20 @@ export function Dashboard({
       if (saved !== null) setShowBalance(saved === 'true')
     } catch {}
   }, [])
+
+  // Vindo de outra página (ex.: /caixa) com ?abrir=...: abre o que foi pedido e limpa o endereço
+  useEffect(() => {
+    const target = new URLSearchParams(window.location.search).get('abrir')
+    if (!target) return
+    if (target === 'vendas' || target === 'fiados') setSalesHistoryOpen(true)
+    else if (target === 'estoque') setProductsListOpen(true)
+    else if (target === 'vender') setSaleOpen(true)
+    else if (target === 'pix') setPixConfigOpen(true)
+    else if (target === 'relatorios') {
+      setTimeout(() => document.getElementById('relatorios')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300)
+    }
+    router.replace('/', { scroll: false })
+  }, [router])
 
   function toggleBalance() {
     setShowBalance((prev) => {
@@ -294,7 +301,7 @@ export function Dashboard({
     onVendas: () => setSalesHistoryOpen(true),
     onEstoque: () => setProductsListOpen(true),
     onFiados: () => setSalesHistoryOpen(true),
-    onCaixa: () => setCashRegisterOpen(true),
+    onCaixa: () => router.push('/caixa'),
     onRelatorios: () =>
       document.getElementById('relatorios')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
   }
@@ -541,7 +548,7 @@ export function Dashboard({
 
           {/* AÇÕES SECUNDÁRIAS */}
           <section className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <QuickAction icon={<Receipt className="h-5 w-5" />} label="Caixa do dia" sub="Fechar e histórico" onClick={() => setCashRegisterOpen(true)} />
+            <QuickAction icon={<Receipt className="h-5 w-5" />} label="Caixa do dia" sub="Abrir, fechar e conferir" onClick={() => router.push('/caixa')} />
             <QuickAction icon={<Undo2 className="h-5 w-5" />} label="Retorno" sub="Voltou pra arara" onClick={() => setReturnOpen(true)} disabled={products.length === 0} />
             <QuickAction icon={<ShoppingBag className="h-5 w-5" />} label="Ver vendas" sub="Histórico e fiados" onClick={() => setSalesHistoryOpen(true)} />
             <QuickAction icon={<Package className="h-5 w-5" />} label="Ver produtos" sub="Tabela e estoque" onClick={() => setProductsListOpen(true)} />
@@ -617,14 +624,6 @@ export function Dashboard({
       <EditProductDialog open={editOpen} onOpenChange={setEditOpen} product={editProduct} onUpdateProduct={handleUpdateProduct} />
       <EditSaleDialog open={editSaleOpen} onOpenChange={setEditSaleOpen} sale={editSale} products={products} onUpdateSale={handleUpdateSale} />
       <PixConfigDialog open={pixConfigOpen} onOpenChange={setPixConfigOpen} />
-      <CashRegisterDialog
-        open={cashRegisterOpen}
-        onOpenChange={setCashRegisterOpen}
-        summary={summary}
-        cashState={cashState}
-        todayMovements={movements}
-        cashClosures={cashClosures as CashClosure[]}
-      />
       <ReceivePaymentDialog
         target={receiveTarget}
         onOpenChange={(o) => {
