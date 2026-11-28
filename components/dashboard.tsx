@@ -224,15 +224,6 @@ export function Dashboard({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={toggleBalance}
-              className="flex h-9 w-9 items-center justify-center rounded-xl border border-border text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
-              aria-label={showBalance ? 'Ocultar valores' : 'Mostrar valores'}
-              title={showBalance ? 'Ocultar valores' : 'Mostrar valores'}
-            >
-              {showBalance ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
               onClick={() => setPixConfigOpen(true)}
               className="flex h-9 items-center gap-1.5 rounded-xl border border-emerald-500/30 px-3 text-xs font-bold text-emerald-600 shadow-sm transition-colors hover:bg-emerald-500/10 dark:text-emerald-400 cursor-pointer lg:hidden"
               title="Configurar Chave Pix"
@@ -282,8 +273,21 @@ export function Dashboard({
 
           {/* INDICADORES (Hoje / Mês / Geral) */}
           <section className="mt-4">
-            <div className="mb-2 flex items-center justify-between px-0.5">
-              <h2 className="font-heading text-sm font-extrabold">Resumo</h2>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-0.5">
+              <div className="flex items-center gap-2">
+                <h2 className="font-heading text-sm font-extrabold">Resumo</h2>
+                {/* Olho junto dos valores: mostra ou esconde os números da meta e do resumo */}
+                <button
+                  type="button"
+                  onClick={toggleBalance}
+                  aria-pressed={!showBalance}
+                  className="flex h-8 items-center gap-1.5 rounded-lg border border-border px-2.5 text-xs font-bold text-muted-foreground transition-colors hover:bg-muted hover:text-foreground cursor-pointer"
+                  title={showBalance ? 'Ocultar valores' : 'Mostrar valores'}
+                >
+                  {showBalance ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  {showBalance ? 'Ocultar valores' : 'Mostrar valores'}
+                </button>
+              </div>
               <div className="inline-flex rounded-xl border border-border bg-muted p-0.5">
                 {PERIOD_OPTIONS.map((opt) => (
                   <button

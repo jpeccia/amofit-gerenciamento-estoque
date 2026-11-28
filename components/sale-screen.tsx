@@ -314,6 +314,8 @@ export function SaleScreen({
 
   const isFiado = useSplit ? fiadoRest : method === 'Fiado'
   const fullyByCredit = credit !== null && toPay === 0
+  /** O que fica devendo no fiado (depois do vale e da entrada). */
+  const fiadoOwed = isFiado ? (useSplit ? Math.max(0, toPayCents - splitSum) / 100 : toPay) : 0
 
   /** "Usar vale" a partir da cliente escolhida na busca. */
   function pickCreditOf(id: number) {
@@ -361,7 +363,7 @@ export function SaleScreen({
     }
 
     const paymentMethod = fullyByCredit ? 'Vale-troca' : isFiado ? payLater : useSplit ? splitParts[0].method : method
-    const realInstallments = showInstallments && !fullyByCredit ? installments : 1
+    const realInstallments = fullyByCredit ? 1 : isFiado || showInstallments ? installments : 1
     const paidParts = useSplit && !fullyByCredit ? splitParts.filter((p) => p.cents > 0).map((p) => ({ method: p.method, amount: p.cents / 100 })) : []
     const receipt: ReceiptData = {
       date: new Date(),
@@ -588,7 +590,7 @@ export function SaleScreen({
         : useSplit
           ? `Confirmar ${formatBRL(toPay)} (${splitMethods.join(' + ') || '…'})`
           : isFiado
-        ? `Registrar fiado de ${formatBRL(toPay)}`
+        ? `Registrar fiado de ${formatBRL(toPay)}${installments > 1 ? ` em ${installments}x` : ''}`
         : method === 'Cartão' && installments > 1
           ? `Confirmar ${formatBRL(toPay)} em ${installments}x`
           : `Confirmar ${formatBRL(toPay)} no ${method}`
@@ -1077,6 +1079,29 @@ export function SaleScreen({
                     {m}
                   </button>
                 ))}
+              </div>
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-bold text-amber-800 dark:text-amber-300">Em quantas vezes?</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {INSTALLMENTS.map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() => setInstallments(n)}
+                      aria-pressed={installments === n}
+                      className={`h-9 min-w-11 rounded-lg border-2 px-2 text-xs font-bold cursor-pointer ${
+                        installments === n ? 'border-amber-600 bg-card text-amber-800 dark:text-amber-300' : 'border-amber-500/30 bg-card/60'
+                      }`}
+                    >
+                      {n}x
+                    </button>
+                  ))}
+                </div>
+                <span className="text-sm font-extrabold text-amber-800 dark:text-amber-300">
+                  {installments > 1
+                    ? `${installments}x de ${formatBRL(fiadoOwed / installments)} por mês no ${payLater}`
+                    : `Paga ${formatBRL(fiadoOwed)} de uma vez no ${payLater}`}
+                </span>
               </div>
             </div>
           )}

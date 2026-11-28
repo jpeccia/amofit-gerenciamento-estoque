@@ -28,7 +28,7 @@ import type { ReceiptData } from '@/components/receipt-generator'
 import { EditSaleDialog, type EditSaleMovement } from '@/components/edit-sale-dialog'
 import { APP_ROUTES } from '@/components/app-shell'
 import type { ExchangeRecord, StoreCredit } from '@/app/actions/credits'
-import { Repeat, Ticket } from 'lucide-react'
+import { Eye, EyeOff, Repeat, Ticket } from 'lucide-react'
 
 const TZ = 'America/Sao_Paulo'
 const PAGE_SIZE = 30
@@ -141,6 +141,9 @@ export function SalesPanel({
   const [receiveTarget, setReceiveTarget] = useState<ReceiveTarget | null>(null)
   const [receiptData, setReceiptData] = useState<ReceiptData | null>(null)
   const [editSale, setEditSale] = useState<EditSaleMovement | null>(null)
+  // Valores começam escondidos: a tela fica virada para as clientes no balcão
+  const [showValues, setShowValues] = useState(false)
+  const money = (v: number) => (showValues ? formatBRL(v) : 'R$ ••••')
 
   useEffect(() => setNow(new Date()), [])
   useEffect(() => setTab(initialTab), [initialTab])
@@ -350,14 +353,14 @@ export function SalesPanel({
                   {r.sku ? ` · ${r.sku}` : ''}
                 </span>
               </span>
-              <span className="shrink-0 whitespace-nowrap font-bold tabular-nums">{formatBRL(Number(r.total))}</span>
+              <span className="shrink-0 whitespace-nowrap font-bold tabular-nums">{money(Number(r.total))}</span>
             </li>
           ))}
         </ul>
 
         <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs">
           <dt className="text-muted-foreground">Total</dt>
-          <dd className="text-right font-extrabold tabular-nums">{formatBRL(g.total)}</dd>
+          <dd className="text-right font-extrabold tabular-nums">{money(g.total)}</dd>
           <dt className="text-muted-foreground">Pagamento</dt>
           <dd className="text-right font-bold">
             {g.method}
@@ -366,10 +369,10 @@ export function SalesPanel({
           {g.pending && (
             <>
               <dt className="text-muted-foreground">Já recebido</dt>
-              <dd className="text-right font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{formatBRL(g.paid)}</dd>
+              <dd className="text-right font-bold tabular-nums text-emerald-600 dark:text-emerald-400">{money(g.paid)}</dd>
               <dt className="font-bold text-amber-700 dark:text-amber-400">Falta receber</dt>
               <dd className="text-right font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
-                {formatBRL(g.remaining)}
+                {money(g.remaining)}
               </dd>
             </>
           )}
@@ -535,8 +538,9 @@ export function SalesPanel({
         </div>
       </div>
 
-      {/* Abas */}
-      <div className="inline-flex self-start rounded-xl border border-border bg-muted p-0.5">
+      {/* Abas + olho (mostrar/ocultar valores) */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="inline-flex max-w-full overflow-x-auto rounded-xl border border-border bg-muted p-0.5 scrollbar-none">
         {(
           [
             { key: 'vendas', label: 'Todas as vendas' },
@@ -549,13 +553,25 @@ export function SalesPanel({
             type="button"
             onClick={() => setTab(t.key)}
             aria-pressed={tab === t.key}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-bold cursor-pointer ${
+            className={`shrink-0 whitespace-nowrap rounded-lg px-3.5 py-1.5 text-xs font-bold cursor-pointer ${
               tab === t.key ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
             }`}
           >
             {t.label}
           </button>
         ))}
+      </div>
+      <button
+        type="button"
+        onClick={() => setShowValues((v) => !v)}
+        aria-pressed={showValues}
+        className={`flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold cursor-pointer ${
+          showValues ? 'border-border bg-card text-muted-foreground' : 'border-brand-purple/40 bg-accent text-brand-purple'
+        }`}
+      >
+        {showValues ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+        {showValues ? 'Ocultar valores' : 'Mostrar valores'}
+      </button>
       </div>
 
       {tab === 'vendas' ? (
@@ -605,18 +621,18 @@ export function SalesPanel({
           <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
             <div className="rounded-xl bg-primary/5 p-3">
               <span className="block text-[10px] font-extrabold uppercase tracking-wider text-primary">Vendido</span>
-              <span className="whitespace-nowrap font-heading text-lg font-extrabold tabular-nums">{formatBRL(totals.value)}</span>
+              <span className="whitespace-nowrap font-heading text-lg font-extrabold tabular-nums">{money(totals.value)}</span>
               <span className="block truncate text-[11px] font-semibold text-muted-foreground">{spec?.title ?? '…'}</span>
             </div>
             <div className="rounded-xl bg-muted p-3">
               <span className="block text-[10px] font-extrabold uppercase tracking-wider text-muted-foreground">Vendas</span>
               <span className="font-heading text-lg font-extrabold tabular-nums">{totals.count}</span>
-              <span className="block text-[11px] font-semibold text-muted-foreground">ticket {formatBRL(totals.ticket)}</span>
+              <span className="block text-[11px] font-semibold text-muted-foreground">ticket {money(totals.ticket)}</span>
             </div>
             <button type="button" onClick={() => setStatus('fiado')} className="rounded-xl bg-amber-500/10 p-3 text-left cursor-pointer">
               <span className="block text-[10px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">A receber</span>
               <span className="whitespace-nowrap font-heading text-lg font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
-                {formatBRL(totals.remaining)}
+                {money(totals.remaining)}
               </span>
               <span className="block text-[11px] font-semibold text-muted-foreground">
                 {totals.pendingCount} {totals.pendingCount === 1 ? 'fiado' : 'fiados'}
@@ -673,10 +689,10 @@ export function SalesPanel({
                             <span className="block truncate text-[11px] text-muted-foreground">{g.description}</span>
                           </span>
                           <span className="shrink-0 text-right">
-                            <span className="block whitespace-nowrap font-heading text-sm font-extrabold tabular-nums">{formatBRL(g.total)}</span>
+                            <span className="block whitespace-nowrap font-heading text-sm font-extrabold tabular-nums">{money(g.total)}</span>
                             {g.pending ? (
                               <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-extrabold text-amber-700 dark:text-amber-400">
-                                Fiado · falta {formatBRL(g.remaining)}
+                                Fiado · falta {money(g.remaining)}
                               </span>
                             ) : (
                               <span className="text-[11px] font-semibold text-muted-foreground">{g.method}</span>
@@ -725,7 +741,7 @@ export function SalesPanel({
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-purple/20 bg-accent p-4">
             <div>
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-brand-purple">A loja deve em vales</p>
-              <p className="whitespace-nowrap font-heading text-2xl font-extrabold tabular-nums text-brand-purple">{formatBRL(openCreditsTotal)}</p>
+              <p className="whitespace-nowrap font-heading text-2xl font-extrabold tabular-nums text-brand-purple">{money(openCreditsTotal)}</p>
               <p className="text-[11px] font-semibold text-muted-foreground">
                 {openCredits.length} {openCredits.length === 1 ? 'vale em aberto' : 'vales em aberto'} · vales nascem das trocas
               </p>
@@ -755,11 +771,11 @@ export function SalesPanel({
                             : expired
                               ? `vencido em ${c.expiresAt ? fmtDate.format(new Date(c.expiresAt)) : ''}`
                               : `vale até ${c.expiresAt ? fmtDate.format(new Date(c.expiresAt)) : '—'}`}
-                          {c.balance < c.amount && open ? ` · de ${formatBRL(c.amount)}` : ''}
+                          {c.balance < c.amount && open ? ` · de ${money(c.amount)}` : ''}
                         </span>
                       </span>
                       <span className="shrink-0 whitespace-nowrap font-heading text-sm font-extrabold tabular-nums text-brand-purple">
-                        {formatBRL(open ? c.balance : c.amount)}
+                        {money(open ? c.balance : c.amount)}
                       </span>
                     </div>
                     {open && (
@@ -794,7 +810,7 @@ export function SalesPanel({
             <div>
               <p className="text-[11px] font-extrabold uppercase tracking-wider text-amber-700 dark:text-amber-400">Em aberto</p>
               <p className="whitespace-nowrap font-heading text-2xl font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
-                {formatBRL(fiadosSummary.total)}
+                {money(fiadosSummary.total)}
               </p>
               <p className="text-[11px] font-semibold text-muted-foreground">
                 {fiadoClients.length} {fiadoClients.length === 1 ? 'cliente' : 'clientes'}
@@ -840,7 +856,7 @@ export function SalesPanel({
                           </span>
                         </span>
                         <span className="shrink-0 whitespace-nowrap font-heading text-sm font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
-                          {formatBRL(c.remaining)}
+                          {money(c.remaining)}
                         </span>
                         <ChevronDown className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${isOpen ? 'rotate-180' : ''}`} />
                       </button>
@@ -872,12 +888,12 @@ export function SalesPanel({
                             <span className="min-w-0 flex-1">
                               <span className="block truncate text-xs font-bold">{g.description}</span>
                               <span className="block text-[11px] text-muted-foreground">
-                                {fmtDate.format(g.createdAt)} · total {formatBRL(g.total)}
-                                {g.paid > 0 ? ` · pago ${formatBRL(g.paid)}` : ''}
+                                {fmtDate.format(g.createdAt)} · total {money(g.total)}
+                                {g.paid > 0 ? ` · pago ${money(g.paid)}` : ''}
                               </span>
                             </span>
                             <span className="shrink-0 whitespace-nowrap text-xs font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
-                              {formatBRL(g.remaining)}
+                              {money(g.remaining)}
                             </span>
                             <button
                               type="button"
