@@ -21,6 +21,8 @@ interface NavHandlers {
   onFiados: () => void
   onCaixa: () => void
   onRelatorios: () => void
+  /** Botão central "Vender" da barra do celular: abre uma venda nova. */
+  onVender: () => void
 }
 
 const ITEMS: { key: HomeSection; label: string; icon: typeof Home }[] = [
@@ -141,7 +143,7 @@ export function HomeBottomNav({ h }: { h: NavHandlers }) {
       </button>
       <button
         type="button"
-        onClick={h.onVendas}
+        onClick={h.onVender}
         className="flex flex-col items-center gap-1 text-[10px] font-bold text-brand-purple"
       >
         <span className="-mt-4 flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-purple to-primary text-white shadow-lg shadow-primary/25">

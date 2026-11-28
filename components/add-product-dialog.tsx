@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useEffect, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import {
   Dialog,
@@ -33,9 +33,19 @@ export function AddProductDialog({
   open,
   onOpenChange,
   onAddProduct,
+  initial,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
+  /** Pré-preenche o formulário (ex.: "+ Tamanho" de um modelo que já existe). */
+  initial?: {
+    name?: string
+    category?: string
+    price?: number
+    costPrice?: number | null
+    colors?: string | null
+    sku?: string | null
+  } | null
   onAddProduct: (product: {
     name: string
     category: string
@@ -67,6 +77,18 @@ export function AddProductDialog({
     setColors('')
     setSku('')
   }
+
+  // Ao abrir com dados iniciais, preenche o formulário (o tamanho fica para escolher)
+  useEffect(() => {
+    if (!open || !initial) return
+    setName(initial.name ?? '')
+    setCategory(initial.category && (CATEGORIES as readonly string[]).includes(initial.category) ? initial.category : CATEGORIES[0])
+    setPrice(initial.price != null ? String(initial.price).replace('.', ',') : '')
+    setCostPrice(initial.costPrice != null ? String(initial.costPrice).replace('.', ',') : '')
+    setColors(initial.colors ?? '')
+    setSku(initial.sku ?? '')
+    setQuantity('1')
+  }, [open, initial])
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -108,9 +130,9 @@ export function AddProductDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-xl max-h-[90vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Novo produto</DialogTitle>
+          <DialogTitle>{initial?.name ? `Novo tamanho de ${initial.name}` : 'Novo produto'}</DialogTitle>
           <DialogDescription>
-            Cadastre uma peça no seu estoque.
+            {initial?.name ? 'Os dados do modelo já vêm preenchidos: escolha o tamanho e a quantidade.' : 'Cadastre uma peça no seu estoque.'}
           </DialogDescription>
         </DialogHeader>
 

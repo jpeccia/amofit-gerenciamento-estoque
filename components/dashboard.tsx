@@ -18,28 +18,17 @@ import {
   PiggyBank,
 } from 'lucide-react'
 import { authClient } from '@/lib/auth-client'
-import { StockList } from '@/components/stock-list'
 import { RecentMovements } from '@/components/recent-movements'
 import { ReportsAnalysis } from '@/components/reports-analysis'
 import { ReceivePaymentDialog, type ReceiveTarget } from '@/components/receive-payment-dialog'
 import { RecentHistory } from '@/components/recent-history'
 import { SaleDialog } from '@/components/sale-dialog'
 import { ReturnDialog } from '@/components/return-dialog'
-import { SalesHistoryDialog } from '@/components/sales-history-dialog'
-import { ProductsListDialog } from '@/components/products-list-dialog'
-import { EditProductDialog } from '@/components/edit-product-dialog'
-import { EditSaleDialog } from '@/components/edit-sale-dialog'
 import { PixConfigDialog } from '@/components/pix-config-dialog'
 import { HomeSidebar, HomeBottomNav } from '@/components/home-nav'
 import { HomeMetaCard } from '@/components/home-meta-card'
-import {
-  registerSale,
-  registerReturn,
-  undoMovement,
-  markSaleAsPaid,
-  updateSale,
-} from '@/app/actions/sales'
-import { createProduct, adjustStock, deleteProduct, updateProduct } from '@/app/actions/products'
+import { APP_ROUTES } from '@/components/app-shell'
+import { registerSale, registerReturn, undoMovement, markSaleAsPaid } from '@/app/actions/sales'
 import { formatBRL, type Movement, type Product, type Summary } from '@/lib/constants'
 
 const BALANCE_KEY = 'amofit_show_balance'
@@ -88,12 +77,6 @@ export function Dashboard({
   const router = useRouter()
   const [saleOpen, setSaleOpen] = useState(false)
   const [returnOpen, setReturnOpen] = useState(false)
-  const [salesHistoryOpen, setSalesHistoryOpen] = useState(false)
-  const [productsListOpen, setProductsListOpen] = useState(false)
-  const [editProduct, setEditProduct] = useState<Product | null>(null)
-  const [editOpen, setEditOpen] = useState(false)
-  const [editSale, setEditSale] = useState<Movement | null>(null)
-  const [editSaleOpen, setEditSaleOpen] = useState(false)
   const [pixConfigOpen, setPixConfigOpen] = useState(false)
   const [showBalance, setShowBalance] = useState(true)
   const [period, setPeriod] = useState<Period>('geral')
@@ -109,9 +92,11 @@ export function Dashboard({
   useEffect(() => {
     const target = new URLSearchParams(window.location.search).get('abrir')
     if (!target) return
-    if (target === 'vendas' || target === 'fiados') setSalesHistoryOpen(true)
-    else if (target === 'estoque') setProductsListOpen(true)
-    else if (target === 'vender') setSaleOpen(true)
+    // Endereços antigos: Vendas e Produtos agora são páginas
+    if (target === 'vendas') return router.replace(APP_ROUTES.vendas)
+    if (target === 'fiados') return router.replace(APP_ROUTES.fiados)
+    if (target === 'estoque') return router.replace(APP_ROUTES.estoque)
+    if (target === 'vender') setSaleOpen(true)
     else if (target === 'pix') setPixConfigOpen(true)
     else if (target === 'relatorios') {
       setTimeout(() => document.getElementById('relatorios')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300)
@@ -163,46 +148,6 @@ export function Dashboard({
   async function handleSignOut() {
     await authClient.signOut()
     router.push('/sign-in')
-    router.refresh()
-  }
-
-  const handleAddProduct = async (input: {
-    name: string
-    category: string
-    size: string
-    quantity: number
-    price: number
-    costPrice?: number | null
-    colors?: string
-    sku?: string
-  }) => {
-    await createProduct(input)
-    router.refresh()
-  }
-
-  const handleAdjustStock = async (id: number, delta: number) => {
-    await adjustStock(id, delta)
-    router.refresh()
-  }
-
-  const handleDeleteProduct = async (id: number) => {
-    await deleteProduct(id)
-    router.refresh()
-  }
-
-  const handleUpdateProduct = async (
-    id: number,
-    input: {
-      name: string
-      category: string
-      size: string
-      price: number
-      costPrice?: number | null
-      colors?: string
-      sku?: string
-    }
-  ) => {
-    await updateProduct(id, input)
     router.refresh()
   }
 
@@ -258,50 +203,17 @@ export function Dashboard({
     router.refresh()
   }
 
-  const handleUpdateSale = async (
-    saleId: number,
-    input: {
-      customerName?: string | null
-      paymentMethod: string
-      paymentStatus: string
-      installments?: number
-      amountPaid?: number
-      items: {
-        id: number
-        quantity: number
-        unitPrice: number
-        color?: string | null
-      }[]
-      removedIds?: number[]
-      newItems?: {
-        productId?: number | null
-        quantity: number
-        unitPrice: number
-        color?: string | null
-        name?: string
-        category?: string
-        size?: string
-        sku?: string
-      }[]
-    }
-  ) => {
-    const response = await updateSale(saleId, input)
-    if (response && !response.success && response.error) {
-      throw new Error(response.error.message)
-    }
-    router.refresh()
-  }
-
   // "Receber" fiado pela home: abre a janela com valor e forma de pagamento
   const [receiveTarget, setReceiveTarget] = useState<ReceiveTarget | null>(null)
 
   const navHandlers = {
     active: 'resumo' as const,
     onResumo: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
-    onVendas: () => setSalesHistoryOpen(true),
-    onEstoque: () => setProductsListOpen(true),
-    onFiados: () => setSalesHistoryOpen(true),
-    onCaixa: () => router.push('/caixa'),
+    onVendas: () => router.push(APP_ROUTES.vendas),
+    onEstoque: () => router.push(APP_ROUTES.estoque),
+    onFiados: () => router.push(APP_ROUTES.fiados),
+    onVender: () => setSaleOpen(true),
+    onCaixa: () => router.push(APP_ROUTES.caixa),
     onRelatorios: () =>
       document.getElementById('relatorios')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
   }
@@ -388,15 +300,7 @@ export function Dashboard({
 
             <button
               type="button"
-              onClick={() => {
-                const el = document.getElementById('estoque-busca') as HTMLInputElement | null
-                if (el) {
-                  el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-                  el.focus({ preventScroll: true })
-                } else {
-                  setProductsListOpen(true)
-                }
-              }}
+              onClick={() => router.push(`${APP_ROUTES.estoque}?focar=busca`)}
               className="flex items-center gap-3 rounded-2xl border border-border bg-card px-4 py-3 text-left text-muted-foreground shadow-sm transition-colors hover:border-primary/40"
             >
               <Search className="h-[18px] w-[18px]" />
@@ -505,7 +409,7 @@ export function Dashboard({
                 {pendingCount > 0 && (
                   <button
                     type="button"
-                    onClick={() => setSalesHistoryOpen(true)}
+                    onClick={() => router.push(APP_ROUTES.fiados)}
                     className="flex items-center gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/10 p-4 text-left transition-colors hover:bg-amber-500/15 cursor-pointer"
                   >
                     <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-amber-500" />
@@ -527,7 +431,7 @@ export function Dashboard({
                 {lowStock.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setProductsListOpen(true)}
+                    onClick={() => router.push(`${APP_ROUTES.estoque}?alerta=acabando`)}
                     className="flex items-center gap-3 rounded-2xl border border-destructive/25 bg-destructive/10 p-4 text-left transition-colors hover:bg-destructive/15 cursor-pointer"
                   >
                     <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-destructive" />
@@ -548,10 +452,10 @@ export function Dashboard({
 
           {/* AÇÕES SECUNDÁRIAS */}
           <section className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <QuickAction icon={<Receipt className="h-5 w-5" />} label="Caixa do dia" sub="Abrir, fechar e conferir" onClick={() => router.push('/caixa')} />
+            <QuickAction icon={<Receipt className="h-5 w-5" />} label="Caixa do dia" sub="Abrir, fechar e conferir" onClick={() => router.push(APP_ROUTES.caixa)} />
             <QuickAction icon={<Undo2 className="h-5 w-5" />} label="Retorno" sub="Voltou pra arara" onClick={() => setReturnOpen(true)} disabled={products.length === 0} />
-            <QuickAction icon={<ShoppingBag className="h-5 w-5" />} label="Ver vendas" sub="Histórico e fiados" onClick={() => setSalesHistoryOpen(true)} />
-            <QuickAction icon={<Package className="h-5 w-5" />} label="Ver produtos" sub="Tabela e estoque" onClick={() => setProductsListOpen(true)} />
+            <QuickAction icon={<ShoppingBag className="h-5 w-5" />} label="Vendas" sub="Histórico e fiados" onClick={() => router.push(APP_ROUTES.vendas)} />
+            <QuickAction icon={<Package className="h-5 w-5" />} label="Produtos" sub="Estoque por modelo" onClick={() => router.push(APP_ROUTES.estoque)} />
           </section>
 
           {/* INSIGHTS (mais para cima, antes das listas operacionais) */}
@@ -559,8 +463,8 @@ export function Dashboard({
             products={products}
             sales={allSales}
             returns={allReturns}
-            onOpenFiados={() => setSalesHistoryOpen(true)}
-            onOpenProducts={() => setProductsListOpen(true)}
+            onOpenFiados={() => router.push(APP_ROUTES.fiados)}
+            onOpenProducts={() => router.push(APP_ROUTES.estoque)}
           />
 
           {/* LISTAS */}
@@ -579,17 +483,6 @@ export function Dashboard({
             }
           />
 
-          <StockList
-            products={products}
-            onAdjustStock={handleAdjustStock}
-            onDeleteProduct={handleDeleteProduct}
-            onAddProduct={handleAddProduct}
-            onEditProduct={(p) => {
-              setEditProduct(p)
-              setEditOpen(true)
-            }}
-          />
-
           <RecentMovements movements={movements} />
         </main>
       </div>
@@ -598,31 +491,6 @@ export function Dashboard({
 
       <SaleDialog open={saleOpen} onOpenChange={setSaleOpen} products={products} onRegisterSale={handleRegisterSale} />
       <ReturnDialog open={returnOpen} onOpenChange={setReturnOpen} products={products} onRegisterReturn={handleRegisterReturn} />
-      <SalesHistoryDialog
-        open={salesHistoryOpen}
-        onOpenChange={setSalesHistoryOpen}
-        movements={allSales}
-        products={products}
-        onMarkSaleAsPaid={handleMarkSaleAsPaid}
-        onUndoMovement={handleUndoMovement}
-        onEditSale={(sale) => {
-          setEditSale(sale)
-          setEditSaleOpen(true)
-        }}
-      />
-      <ProductsListDialog
-        open={productsListOpen}
-        onOpenChange={setProductsListOpen}
-        products={products}
-        onAdjustStock={handleAdjustStock}
-        onDeleteProduct={handleDeleteProduct}
-        onEditProduct={(p) => {
-          setEditProduct(p)
-          setEditOpen(true)
-        }}
-      />
-      <EditProductDialog open={editOpen} onOpenChange={setEditOpen} product={editProduct} onUpdateProduct={handleUpdateProduct} />
-      <EditSaleDialog open={editSaleOpen} onOpenChange={setEditSaleOpen} sale={editSale} products={products} onUpdateSale={handleUpdateSale} />
       <PixConfigDialog open={pixConfigOpen} onOpenChange={setPixConfigOpen} />
       <ReceivePaymentDialog
         target={receiveTarget}
