@@ -27,12 +27,14 @@ import { ReceiptShareDialog } from '@/components/receipt-share-dialog'
 import type { ReceiptData } from '@/components/receipt-generator'
 import { EditSaleDialog, type EditSaleMovement } from '@/components/edit-sale-dialog'
 import { APP_ROUTES } from '@/components/app-shell'
+import type { ExchangeRecord, StoreCredit } from '@/app/actions/credits'
+import { Repeat, Ticket } from 'lucide-react'
 
 const TZ = 'America/Sao_Paulo'
 const PAGE_SIZE = 30
 const METHODS = ['Pix', 'Cartão', 'Dinheiro'] as const
 
-type Tab = 'vendas' | 'fiados'
+type Tab = 'vendas' | 'fiados' | 'vales'
 type Status = 'todas' | 'pagas' | 'fiado'
 
 /** Uma venda (pode ter vários itens, um por linha no banco). */
@@ -112,10 +114,14 @@ function debtText(customerName: string | null, description: string, total: numbe
 export function SalesPanel({
   sales,
   products,
+  credits = [],
+  exchanges = [],
   initialTab = 'vendas',
 }: {
   sales: Movement[]
   products: Product[]
+  credits?: StoreCredit[]
+  exchanges?: ExchangeRecord[]
   initialTab?: Tab
 }) {
   const router = useRouter()
@@ -213,6 +219,25 @@ export function SalesPanel({
       }))
       .sort((a, b) => b.remaining - a.remaining)
   }, [allGroups])
+
+  // Trocas por venda (para marcar "teve troca") e vales em aberto
+  const exchangesByGroup = useMemo(() => {
+    const map = new Map<string, ExchangeRecord[]>()
+    for (const e of exchanges) map.set(e.originSaleGroupId, [...(map.get(e.originSaleGroupId) || []), e])
+    return map
+  }, [exchanges])
+  const openCredits = useMemo(() => credits.filter((c) => c.status === 'ativo' && c.balance > 0), [credits])
+  const openCreditsTotal = openCredits.reduce((s, c) => s + c.balance, 0)
+
+  function shareCredit(c: StoreCredit) {
+    const name = c.customerName.trim().split(' ')[0]
+    const text =
+      `Olá, ${name}! 💜\n\nSeu *vale-troca* da *Amo Fit*:\n` +
+      `• Saldo: *${formatBRL(c.balance)}*\n• Código: *${c.code}*\n` +
+      (c.expiresAt ? `• Válido até: ${fmtDate.format(new Date(c.expiresAt))}\n` : '') +
+      `\nÉ só falar o código ou o seu nome na próxima compra.`
+    window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank')
+  }
 
   // ---- Ações -------------------------------------------------------------
 
@@ -371,6 +396,22 @@ export function SalesPanel({
           </div>
         )}
 
+        {(exchangesByGroup.get(g.key) || []).length > 0 && (
+          <p className="flex items-center gap-1.5 rounded-lg bg-accent px-2.5 py-1.5 text-[11px] font-bold text-brand-purple">
+            <Repeat className="h-3.5 w-3.5" />
+            Teve troca em {(exchangesByGroup.get(g.key) || []).map((e) => fmtDate.format(new Date(e.createdAt))).join(', ')}
+          </p>
+        )}
+
+        <button
+          type="button"
+          onClick={() => router.push(`/vendas/troca/${g.id}`)}
+          className="flex h-10 items-center justify-center gap-1.5 rounded-xl border border-brand-purple/40 bg-accent text-sm font-extrabold text-brand-purple cursor-pointer hover:bg-accent/70"
+        >
+          <Repeat className="h-4 w-4" />
+          Trocar ou devolver
+        </button>
+
         <div className="grid grid-cols-3 gap-2">
           <button
             type="button"
@@ -500,6 +541,7 @@ export function SalesPanel({
           [
             { key: 'vendas', label: 'Todas as vendas' },
             { key: 'fiados', label: `Fiados por cliente${fiadoClients.length ? ` (${fiadoClients.length})` : ''}` },
+            { key: 'vales', label: `Vales${openCredits.length ? ` (${openCredits.length})` : ''}` },
           ] as const
         ).map((t) => (
           <button
@@ -677,6 +719,74 @@ export function SalesPanel({
             </aside>
           </div>
         </>
+      ) : tab === 'vales' ? (
+        /* Vales-troca */
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-purple/20 bg-accent p-4">
+            <div>
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-brand-purple">A loja deve em vales</p>
+              <p className="whitespace-nowrap font-heading text-2xl font-extrabold tabular-nums text-brand-purple">{formatBRL(openCreditsTotal)}</p>
+              <p className="text-[11px] font-semibold text-muted-foreground">
+                {openCredits.length} {openCredits.length === 1 ? 'vale em aberto' : 'vales em aberto'} · vales nascem das trocas
+              </p>
+            </div>
+          </div>
+          {credits.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+              Nenhum vale ainda. Na troca, escolha &quot;Vale-troca&quot; quando a loja devolver valor.
+            </div>
+          ) : (
+            <div className="grid items-start gap-3 lg:grid-cols-2">
+              {credits.map((c) => {
+                const open = c.status === 'ativo' && c.balance > 0
+                const expired = c.expiresAt ? new Date(c.expiresAt).getTime() < Date.now() : false
+                return (
+                  <div key={c.id} className={`flex flex-col gap-3 rounded-2xl border bg-card p-3.5 shadow-sm ${open ? 'border-border' : 'border-border opacity-60'}`}>
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-accent text-brand-purple">
+                        <Ticket className="h-4 w-4" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-extrabold">{c.customerName}</span>
+                        <span className={`block truncate text-[11px] ${open && expired ? 'font-bold text-destructive' : 'text-muted-foreground'}`}>
+                          {c.code} ·{' '}
+                          {!open
+                            ? 'usado'
+                            : expired
+                              ? `vencido em ${c.expiresAt ? fmtDate.format(new Date(c.expiresAt)) : ''}`
+                              : `vale até ${c.expiresAt ? fmtDate.format(new Date(c.expiresAt)) : '—'}`}
+                          {c.balance < c.amount && open ? ` · de ${formatBRL(c.amount)}` : ''}
+                        </span>
+                      </span>
+                      <span className="shrink-0 whitespace-nowrap font-heading text-sm font-extrabold tabular-nums text-brand-purple">
+                        {formatBRL(open ? c.balance : c.amount)}
+                      </span>
+                    </div>
+                    {open && (
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => shareCredit(c)}
+                          className="flex h-9 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/40 text-xs font-bold text-emerald-600 cursor-pointer hover:bg-emerald-500/10 dark:text-emerald-400"
+                        >
+                          <Share2 className="h-3.5 w-3.5" />
+                          Enviar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => router.push(`${APP_ROUTES.vender}?vale=${c.id}`)}
+                          className="h-9 rounded-xl bg-brand-purple text-xs font-extrabold text-brand-purple-foreground cursor-pointer"
+                        >
+                          Usar numa venda
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
       ) : (
         /* Fiados por cliente */
         <div className="flex flex-col gap-3">

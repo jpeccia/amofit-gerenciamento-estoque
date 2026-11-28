@@ -22,13 +22,12 @@ import { RecentMovements } from '@/components/recent-movements'
 import { ReportsAnalysis } from '@/components/reports-analysis'
 import { ReceivePaymentDialog, type ReceiveTarget } from '@/components/receive-payment-dialog'
 import { RecentHistory } from '@/components/recent-history'
-import { SaleDialog } from '@/components/sale-dialog'
 import { ReturnDialog } from '@/components/return-dialog'
 import { PixConfigDialog } from '@/components/pix-config-dialog'
 import { HomeSidebar, HomeBottomNav } from '@/components/home-nav'
 import { HomeMetaCard } from '@/components/home-meta-card'
 import { APP_ROUTES } from '@/components/app-shell'
-import { registerSale, registerReturn, undoMovement, markSaleAsPaid } from '@/app/actions/sales'
+import { registerReturn, undoMovement, markSaleAsPaid } from '@/app/actions/sales'
 import { formatBRL, type Movement, type Product, type Summary } from '@/lib/constants'
 
 const BALANCE_KEY = 'amofit_show_balance'
@@ -75,7 +74,6 @@ export function Dashboard({
   allReturns?: Movement[]
 }) {
   const router = useRouter()
-  const [saleOpen, setSaleOpen] = useState(false)
   const [returnOpen, setReturnOpen] = useState(false)
   const [pixConfigOpen, setPixConfigOpen] = useState(false)
   const [showBalance, setShowBalance] = useState(true)
@@ -96,7 +94,7 @@ export function Dashboard({
     if (target === 'vendas') return router.replace(APP_ROUTES.vendas)
     if (target === 'fiados') return router.replace(APP_ROUTES.fiados)
     if (target === 'estoque') return router.replace(APP_ROUTES.estoque)
-    if (target === 'vender') setSaleOpen(true)
+    if (target === 'vender') return router.replace(APP_ROUTES.vender)
     else if (target === 'pix') setPixConfigOpen(true)
     else if (target === 'relatorios') {
       setTimeout(() => document.getElementById('relatorios')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 300)
@@ -151,37 +149,6 @@ export function Dashboard({
     router.refresh()
   }
 
-  const handleRegisterSale = async (
-    items: {
-      productId?: number | null
-      quantity: number
-      color?: string
-      name?: string
-      category?: string
-      size?: string
-      price?: number
-      sku?: string
-    }[],
-    paymentMethod: string,
-    installments?: number,
-    paymentStatus?: string,
-    customerName?: string,
-    discount?: number
-  ) => {
-    const response = await registerSale({
-      items,
-      paymentMethod,
-      installments,
-      paymentStatus,
-      customerName,
-      discount,
-    })
-    if (response && !response.success && response.error) {
-      throw new Error(response.error.message)
-    }
-    router.refresh()
-  }
-
   const handleMarkSaleAsPaid = async (saleId: number, amount?: number, method?: string) => {
     const response = await markSaleAsPaid(saleId, amount, method)
     if (response && !response.success && response.error) {
@@ -212,7 +179,7 @@ export function Dashboard({
     onVendas: () => router.push(APP_ROUTES.vendas),
     onEstoque: () => router.push(APP_ROUTES.estoque),
     onFiados: () => router.push(APP_ROUTES.fiados),
-    onVender: () => setSaleOpen(true),
+    onVender: () => router.push(APP_ROUTES.vender),
     onCaixa: () => router.push(APP_ROUTES.caixa),
     onRelatorios: () =>
       document.getElementById('relatorios')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
@@ -281,7 +248,7 @@ export function Dashboard({
           <div className="flex flex-col gap-3">
             <button
               type="button"
-              onClick={() => setSaleOpen(true)}
+              onClick={() => router.push(APP_ROUTES.vender)}
               disabled={products.length === 0}
               className="group flex items-center gap-4 rounded-2xl bg-gradient-to-br from-brand-purple to-primary p-5 text-left text-white shadow-lg shadow-primary/20 transition-all hover:scale-[1.005] active:scale-[0.995] disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -489,7 +456,6 @@ export function Dashboard({
 
       <HomeBottomNav h={navHandlers} />
 
-      <SaleDialog open={saleOpen} onOpenChange={setSaleOpen} products={products} onRegisterSale={handleRegisterSale} />
       <ReturnDialog open={returnOpen} onOpenChange={setReturnOpen} products={products} onRegisterReturn={handleRegisterReturn} />
       <PixConfigDialog open={pixConfigOpen} onOpenChange={setPixConfigOpen} />
       <ReceivePaymentDialog

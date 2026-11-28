@@ -1,0 +1,1069 @@
+'use client'
+
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { toast } from 'sonner'
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ChevronDown,
+  Download,
+  Loader2,
+  Minus,
+  Plus,
+  Search,
+  Share2,
+  ShoppingBag,
+  Sparkles,
+  Ticket,
+  Trash2,
+} from 'lucide-react'
+import { CATEGORIES, SIZES, formatBRL, type Product } from '@/lib/constants'
+import { groupByModel } from '@/lib/product-models'
+import { parseMoneyBR } from '@/lib/cash-math'
+import { registerSale } from '@/app/actions/sales'
+import type { StoreCredit } from '@/app/actions/credits'
+import {
+  generateReceiptPDF,
+  receiptFileName,
+  receiptMessage,
+  shareReceipt,
+  downloadBlob,
+  type ReceiptData,
+} from '@/components/receipt-generator'
+import { APP_ROUTES } from '@/components/app-shell'
+
+type Method = 'Pix' | 'Cartão' | 'Dinheiro' | 'Fiado'
+type PayLater = 'Pix' | 'Cartão' | 'Dinheiro'
+
+interface CartLine {
+  id: string
+  productId: number | null
+  quantity: number
+  color?: string
+  // item avulso (sem estoque)
+  name?: string
+  category?: string
+  size?: string
+  price?: number
+}
+
+const METHODS: Method[] = ['Pix', 'Cartão', 'Dinheiro', 'Fiado']
+const INSTALLMENTS = [1, 2, 3, 4, 5, 6, 10, 12]
+const TZ = 'America/Sao_Paulo'
+const fmtDate = new Intl.DateTimeFormat('pt-BR', { timeZone: TZ, day: '2-digit', month: '2-digit', year: 'numeric' })
+
+const colorsOf = (p: Product) => (p.colors ? p.colors.split(',').map((c) => c.trim()).filter(Boolean) : [])
+const norm = (s: string) => s.trim().toLowerCase()
+
+/**
+ * Página de venda: vitrine por modelo (toca no tamanho e entra na cesta) e pagamento.
+ * No celular são 2 passos (cesta → pagamento); no PC os dois ficam lado a lado.
+ */
+export function SaleScreen({
+  products,
+  credits,
+  initialCreditId = null,
+}: {
+  products: Product[]
+  /** Vales-troca da loja (só os ativos com saldo aparecem para usar). */
+  credits: StoreCredit[]
+  initialCreditId?: number | null
+}) {
+  const router = useRouter()
+  const searchRef = useRef<HTMLInputElement>(null)
+  const [step, setStep] = useState<'cesta' | 'pagar'>('cesta')
+  const [search, setSearch] = useState('')
+  const [category, setCategory] = useState('Todos')
+  const [cart, setCart] = useState<CartLine[]>([])
+
+  const [method, setMethod] = useState<Method>('Pix')
+  const [payLater, setPayLater] = useState<PayLater>('Pix')
+  const [installments, setInstallments] = useState(1)
+  const [customerName, setCustomerName] = useState('')
+  const [showCustomer, setShowCustomer] = useState(false)
+  const [showDiscount, setShowDiscount] = useState(false)
+  const [discountMode, setDiscountMode] = useState<'valor' | 'pct'>('valor')
+  const [discountInput, setDiscountInput] = useState('')
+  const [cashInput, setCashInput] = useState('')
+  const [creditId, setCreditId] = useState<number | null>(null)
+  const [showCredit, setShowCredit] = useState(false)
+
+  const [customOpen, setCustomOpen] = useState(false)
+  const [customName, setCustomName] = useState('')
+  const [customPrice, setCustomPrice] = useState('')
+  const [customSize, setCustomSize] = useState<string>('M')
+  const [customCategory, setCustomCategory] = useState<string>(CATEGORIES[0])
+  const [customColor, setCustomColor] = useState('')
+
+  const [submitting, setSubmitting] = useState(false)
+  const [lastSale, setLastSale] = useState<ReceiptData | null>(null)
+  const [receiptBlob, setReceiptBlob] = useState<Blob | null>(null)
+  const [sharing, setSharing] = useState(false)
+
+  const openCredits = useMemo(() => credits.filter((c) => c.status === 'ativo' && c.balance > 0), [credits])
+
+  // Vindo de "Usar agora" no vale: já escolhe o vale e o nome da cliente
+  useEffect(() => {
+    if (!initialCreditId) return
+    const c = openCredits.find((x) => x.id === initialCreditId)
+    if (c) {
+      setCreditId(c.id)
+      setShowCredit(true)
+      setCustomerName(c.customerName)
+      setShowCustomer(true)
+    }
+  }, [initialCreditId, openCredits])
+
+  const byId = useMemo(() => new Map(products.map((p) => [p.id, p])), [products])
+  const usedQty = (productId: number, lines = cart) =>
+    lines.filter((l) => l.productId === productId).reduce((s, l) => s + l.quantity, 0)
+
+  const models = useMemo(() => groupByModel(products, new Map()).filter((m) => m.totalQty > 0), [products])
+  const filteredModels = useMemo(() => {
+    const term = norm(search)
+    return models.filter((m) => {
+      if (category !== 'Todos' && m.category !== category) return false
+      if (!term) return true
+      return m.name.toLowerCase().includes(term) || m.refs.some((r) => r.toLowerCase().includes(term))
+    })
+  }, [models, search, category])
+  const categories = useMemo(() => ['Todos', ...CATEGORIES.filter((c) => models.some((m) => m.category === c))], [models])
+
+  // ---- Cesta ----------------------------------------------------------------
+
+  function addProduct(p: Product) {
+    setCart((prev) => {
+      if (usedQty(p.id, prev) >= p.quantity) {
+        toast.error(`Só ${p.quantity} ${p.quantity === 1 ? 'peça' : 'peças'} de ${p.name} ${p.size} em estoque.`)
+        return prev
+      }
+      const i = prev.findIndex((l) => l.productId === p.id)
+      if (i >= 0) return prev.map((l, j) => (j === i ? { ...l, quantity: l.quantity + 1 } : l))
+      return [...prev, { id: `p-${p.id}-${Date.now()}`, productId: p.id, quantity: 1, color: colorsOf(p)[0] }]
+    })
+  }
+
+  function addColorLine(p: Product) {
+    setCart((prev) => {
+      if (usedQty(p.id, prev) >= p.quantity) {
+        toast.error('Não há mais peças desse tamanho.')
+        return prev
+      }
+      const used = prev.filter((l) => l.productId === p.id).map((l) => l.color)
+      const options = colorsOf(p)
+      const next = options.find((c) => !used.includes(c)) || options[0]
+      return [...prev, { id: `p-${p.id}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, productId: p.id, quantity: 1, color: next }]
+    })
+  }
+
+  function changeQty(id: string, delta: number) {
+    setCart((prev) =>
+      prev
+        .map((l) => {
+          if (l.id !== id) return l
+          const qty = l.quantity + delta
+          if (qty <= 0) return null
+          if (l.productId !== null) {
+            const p = byId.get(l.productId)
+            const others = prev.filter((x) => x.productId === l.productId && x.id !== l.id).reduce((s, x) => s + x.quantity, 0)
+            if (p && qty + others > p.quantity) {
+              toast.error(`Só ${p.quantity} em estoque.`)
+              return l
+            }
+          }
+          return { ...l, quantity: qty }
+        })
+        .filter((l): l is CartLine => l !== null)
+    )
+  }
+
+  function addCustom() {
+    const price = parseMoneyBR(customPrice)
+    if (!customName.trim()) return toast.error('Informe o nome da peça avulsa.')
+    if (!Number.isFinite(price) || price <= 0) return toast.error('Informe o preço da peça avulsa.')
+    setCart((prev) => [
+      ...prev,
+      {
+        id: `c-${Date.now()}`,
+        productId: null,
+        quantity: 1,
+        name: customName.trim(),
+        category: customCategory,
+        size: customSize,
+        price,
+        color: customColor.trim() || undefined,
+      },
+    ])
+    setCustomName('')
+    setCustomPrice('')
+    setCustomColor('')
+    setCustomOpen(false)
+    toast.success('Peça avulsa na cesta.')
+  }
+
+  /** Enter na busca: código exato (leitor) ou o único tamanho disponível que sobrou. */
+  function handleSearchEnter() {
+    const term = norm(search)
+    if (!term) return
+    const bySku = products.find((p) => p.quantity > 0 && p.sku && norm(p.sku) === term)
+    const available = filteredModels.flatMap((m) => m.items.filter((p) => p.quantity - usedQty(p.id) > 0))
+    const target = bySku || (available.length === 1 ? available[0] : null)
+    if (target) {
+      addProduct(target)
+      setSearch('')
+    } else if (available.length === 0) {
+      toast.error('Nada em estoque com esse nome ou código.')
+    } else {
+      toast.info('Toque no tamanho certo na vitrine.')
+    }
+  }
+
+  const lines = useMemo(
+    () =>
+      cart.map((l) => {
+        const p = l.productId !== null ? byId.get(l.productId) : undefined
+        const unit = p ? Number(p.price) : l.price || 0
+        return {
+          ...l,
+          product: p,
+          label: p ? p.name : l.name || 'Peça avulsa',
+          size: p ? p.size : l.size || '',
+          unit,
+          total: unit * l.quantity,
+          colorOptions: p ? colorsOf(p) : [],
+        }
+      }),
+    [cart, byId]
+  )
+
+  const pieces = lines.reduce((s, l) => s + l.quantity, 0)
+  const subtotal = Math.round(lines.reduce((s, l) => s + l.total, 0) * 100) / 100
+
+  // ---- Valores --------------------------------------------------------------
+
+  const discountRaw = parseMoneyBR(discountInput)
+  const discountInvalid =
+    discountInput.trim() !== '' &&
+    (!Number.isFinite(discountRaw) || discountRaw < 0 || (discountMode === 'pct' ? discountRaw > 100 : discountRaw > subtotal + 0.001))
+  const discount =
+    discountInvalid || !Number.isFinite(discountRaw) || discountRaw <= 0
+      ? 0
+      : Math.min(subtotal, Math.round((discountMode === 'pct' ? (subtotal * discountRaw) / 100 : discountRaw) * 100) / 100)
+  const afterDiscount = Math.max(0, Math.round((subtotal - discount) * 100) / 100)
+
+  const credit = creditId !== null ? openCredits.find((c) => c.id === creditId) || null : null
+  const creditAmount = credit ? Math.min(credit.balance, afterDiscount) : 0
+  const toPay = Math.max(0, Math.round((afterDiscount - creditAmount) * 100) / 100)
+
+  const cashGiven = parseMoneyBR(cashInput)
+  const change = method === 'Dinheiro' && Number.isFinite(cashGiven) && cashGiven > 0 ? Math.round((cashGiven - toPay) * 100) / 100 : null
+  const quickNotes = useMemo(() => {
+    const list = [50, 100, 200].filter((v) => v >= toPay)
+    const roundUp = Math.ceil(toPay / 10) * 10
+    if (roundUp > toPay && !list.includes(roundUp)) list.unshift(roundUp)
+    return list.slice(0, 3)
+  }, [toPay])
+
+  const creditsForCustomer = useMemo(() => {
+    const term = norm(customerName)
+    const list = [...openCredits]
+    if (term) list.sort((a, b) => Number(norm(b.customerName).includes(term)) - Number(norm(a.customerName).includes(term)))
+    return list
+  }, [openCredits, customerName])
+
+  const isFiado = method === 'Fiado'
+  const fullyByCredit = credit !== null && toPay === 0
+
+  // ---- Finalizar --------------------------------------------------------------
+
+  function resetAll() {
+    setStep('cesta')
+    setSearch('')
+    setCart([])
+    setMethod('Pix')
+    setPayLater('Pix')
+    setInstallments(1)
+    setCustomerName('')
+    setShowCustomer(false)
+    setShowDiscount(false)
+    setDiscountInput('')
+    setCashInput('')
+    setCreditId(null)
+    setShowCredit(false)
+    setLastSale(null)
+    setReceiptBlob(null)
+    setTimeout(() => searchRef.current?.focus(), 50)
+  }
+
+  async function confirm() {
+    if (submitting) return
+    if (lines.length === 0) return toast.error('A cesta está vazia.')
+    if (isFiado && !customerName.trim()) {
+      setShowCustomer(true)
+      return toast.error('No fiado, informe o nome da cliente.')
+    }
+    if (discountInvalid) return toast.error('Confira o desconto.')
+
+    const paymentMethod = fullyByCredit ? 'Vale-troca' : isFiado ? payLater : method
+    const realInstallments = method === 'Cartão' ? installments : 1
+    const receipt: ReceiptData = {
+      date: new Date(),
+      customerName: customerName.trim() || undefined,
+      items: lines.map((l) => ({ name: l.label, size: l.size, color: l.color, qty: l.quantity, unitPrice: l.unit })),
+      subtotal,
+      discount,
+      total: afterDiscount,
+      paymentMethod,
+      installments: realInstallments,
+      pending: isFiado && !fullyByCredit,
+      amountPaid: isFiado ? creditAmount : afterDiscount,
+      cashReceived: change !== null && change >= 0 ? cashGiven : null,
+      change: change !== null && change >= 0 ? change : null,
+      storeCredit: credit && creditAmount > 0 ? { code: credit.code, amount: creditAmount } : null,
+    }
+
+    setSubmitting(true)
+    try {
+      const res = await registerSale({
+        items: cart.map((l) => ({
+          productId: l.productId,
+          quantity: l.quantity,
+          color: l.color,
+          name: l.name,
+          category: l.category,
+          size: l.size,
+          price: l.price,
+        })),
+        paymentMethod,
+        installments: realInstallments,
+        paymentStatus: isFiado ? 'pending' : 'paid',
+        customerName: customerName.trim() || undefined,
+        discount: discount > 0 ? discount : undefined,
+        storeCredit: credit && creditAmount > 0 ? { creditId: credit.id, amount: creditAmount } : undefined,
+      })
+      if (!res.success) {
+        const code = res.error?.message || ''
+        const msg =
+          code === 'SALES_REGISTER_409'
+            ? 'Estoque insuficiente de alguma peça. Confira a cesta.'
+            : code === 'SALES_REGISTER_404'
+              ? 'Alguma peça não foi encontrada no estoque.'
+              : code.startsWith('CREDIT_')
+                ? 'O vale-troca não tem saldo para isso (ou já foi usado). Escolha de novo.'
+                : code === 'AUTH_003'
+                  ? 'Sessão expirada. Entre de novo.'
+                  : 'Não foi possível registrar a venda.'
+        toast.error(msg)
+        return
+      }
+      setLastSale(receipt)
+      setReceiptBlob(null)
+      generateReceiptPDF(receipt)
+        .then(setReceiptBlob)
+        .catch(() => toast.error('Não foi possível gerar o comprovante.'))
+      router.refresh()
+    } catch {
+      toast.error('Não foi possível registrar a venda.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function sendReceipt() {
+    if (!lastSale || !receiptBlob) return
+    setSharing(true)
+    try {
+      const r = await shareReceipt(receiptBlob, receiptFileName(lastSale.date), receiptMessage(lastSale))
+      if (r === 'fallback') toast.info('PDF baixado. Anexe na conversa do WhatsApp que abriu.')
+    } catch {
+      toast.error('Não foi possível enviar o comprovante.')
+    } finally {
+      setSharing(false)
+    }
+  }
+
+  // ---- Venda concluída --------------------------------------------------------
+
+  if (lastSale) {
+    return (
+      <div className="mx-auto flex max-w-md flex-col items-center gap-4 py-6 text-center">
+        <CheckCircle2 className="h-16 w-16 text-emerald-500" />
+        <div>
+          <p className="font-heading text-xl font-extrabold">Venda registrada</p>
+          <p className="font-heading text-4xl font-black tabular-nums text-brand-purple">{formatBRL(lastSale.total)}</p>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {lastSale.paymentMethod}
+            {lastSale.installments > 1 ? ` em ${lastSale.installments}x` : ''}
+            {lastSale.pending ? ' · fiado' : ''}
+            {lastSale.discount > 0 ? ` · desconto de ${formatBRL(lastSale.discount)}` : ''}
+            {lastSale.storeCredit ? ` · vale ${formatBRL(lastSale.storeCredit.amount)}` : ''}
+          </p>
+          {lastSale.change != null && (
+            <p className="mt-2 text-lg font-extrabold text-emerald-600 dark:text-emerald-400">Troco: {formatBRL(lastSale.change)}</p>
+          )}
+        </div>
+        <div className="grid w-full gap-2 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={sendReceipt}
+            disabled={!receiptBlob || sharing}
+            className="flex h-12 items-center justify-center gap-2 rounded-xl bg-emerald-600 font-bold text-white cursor-pointer disabled:opacity-60"
+          >
+            {receiptBlob && !sharing ? <Share2 className="h-4 w-4" /> : <Loader2 className="h-4 w-4 animate-spin" />}
+            Enviar comprovante
+          </button>
+          <button
+            type="button"
+            onClick={() => receiptBlob && downloadBlob(receiptBlob, receiptFileName(lastSale.date))}
+            disabled={!receiptBlob}
+            className="flex h-12 items-center justify-center gap-2 rounded-xl border border-border bg-card font-bold cursor-pointer disabled:opacity-60"
+          >
+            <Download className="h-4 w-4" />
+            Baixar PDF
+          </button>
+          <button
+            type="button"
+            onClick={resetAll}
+            className="h-12 rounded-xl bg-brand-purple font-bold text-brand-purple-foreground cursor-pointer"
+          >
+            Nova venda
+          </button>
+          <button
+            type="button"
+            onClick={() => router.push(APP_ROUTES.vendas)}
+            className="h-12 rounded-xl border border-border bg-card font-bold cursor-pointer"
+          >
+            Ver vendas
+          </button>
+        </div>
+        <p className="text-[11px] text-muted-foreground">O comprovante não é documento fiscal.</p>
+      </div>
+    )
+  }
+
+  // ---- Peças da tela ------------------------------------------------------------
+
+  const cartList = (
+    <div className="flex flex-col gap-2">
+      {lines.map((l) => (
+        <div
+          key={l.id}
+          className={`flex flex-col gap-2 rounded-xl border p-3 ${l.product ? 'border-border bg-card' : 'border-dashed border-primary/40 bg-primary/5'}`}
+        >
+          <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-bold">
+                {l.label} · {l.size}
+                {!l.product && <span className="ml-1.5 rounded bg-primary/15 px-1 text-[10px] font-bold text-primary">avulsa</span>}
+              </p>
+              <p className="text-xs text-muted-foreground">{formatBRL(l.unit)} cada</p>
+            </div>
+            <div className="flex items-center gap-1 rounded-xl border border-border p-0.5">
+              <button
+                type="button"
+                onClick={() => changeQty(l.id, -1)}
+                className="flex h-9 w-9 items-center justify-center rounded-lg bg-muted cursor-pointer"
+                aria-label={`Menos uma ${l.label}`}
+              >
+                <Minus className="h-4 w-4" />
+              </button>
+              <span className="w-6 text-center font-heading text-sm font-extrabold tabular-nums">{l.quantity}</span>
+              <button
+                type="button"
+                onClick={() => changeQty(l.id, 1)}
+                className="flex h-9 w-9 items-center justify-center rounded-lg bg-muted cursor-pointer"
+                aria-label={`Mais uma ${l.label}`}
+              >
+                <Plus className="h-4 w-4" />
+              </button>
+            </div>
+            <span className="w-20 shrink-0 text-right text-sm font-extrabold tabular-nums">{formatBRL(l.total)}</span>
+            <button
+              type="button"
+              onClick={() => setCart((prev) => prev.filter((x) => x.id !== l.id))}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-destructive hover:bg-destructive/10 cursor-pointer"
+              aria-label={`Tirar ${l.label} da cesta`}
+            >
+              <Trash2 className="h-4 w-4" />
+            </button>
+          </div>
+          {l.colorOptions.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {l.colorOptions.map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setCart((prev) => prev.map((x) => (x.id === l.id ? { ...x, color: c } : x)))}
+                  aria-pressed={l.color === c}
+                  className={`h-8 rounded-lg border px-3 text-xs font-bold cursor-pointer ${
+                    l.color === c ? 'border-brand-purple bg-brand-purple text-brand-purple-foreground' : 'border-border bg-background text-muted-foreground'
+                  }`}
+                >
+                  {c}
+                </button>
+              ))}
+              {l.product && l.product.quantity - usedQty(l.product.id) > 0 && l.colorOptions.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => l.product && addColorLine(l.product)}
+                  className="h-8 rounded-lg px-2 text-xs font-bold text-primary hover:underline cursor-pointer"
+                >
+                  + Outra cor
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  )
+
+  const confirmLabel = submitting
+    ? 'Registrando…'
+    : fullyByCredit
+      ? `Confirmar · pago com vale`
+      : isFiado
+        ? `Registrar fiado de ${formatBRL(toPay)}`
+        : method === 'Cartão' && installments > 1
+          ? `Confirmar ${formatBRL(toPay)} em ${installments}x`
+          : `Confirmar ${formatBRL(toPay)} no ${method}`
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_25rem] lg:items-start">
+      {/* PASSO 1 · VITRINE */}
+      <section className={`${step === 'pagar' ? 'hidden lg:flex' : 'flex'} min-w-0 flex-col gap-4`}>
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <ShoppingBag className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="font-heading text-xl font-extrabold">Nova venda</h1>
+            <p className="text-xs text-muted-foreground">
+              <span className="lg:hidden">Passo 1 de 2 · </span>toque no tamanho para pôr na cesta
+            </p>
+          </div>
+        </div>
+
+        <div className="relative">
+          <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <input
+            ref={searchRef}
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                handleSearchEnter()
+              }
+            }}
+            placeholder="Nome, referência ou leitor de código (Enter põe na cesta)"
+            aria-label="Buscar produto"
+            className="h-12 w-full rounded-xl border border-input bg-card pl-10 pr-4 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            autoFocus
+          />
+        </div>
+
+        <div className="flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
+          {categories.map((c) => (
+            <button
+              key={c}
+              type="button"
+              onClick={() => setCategory(c)}
+              aria-pressed={category === c}
+              className={`h-9 shrink-0 rounded-full border px-3.5 text-xs font-bold cursor-pointer ${
+                category === c ? 'border-brand-purple bg-brand-purple text-brand-purple-foreground' : 'border-border bg-card text-muted-foreground'
+              }`}
+            >
+              {c}
+            </button>
+          ))}
+        </div>
+
+        {/* Cesta no celular (no PC ela fica na coluna do lado) */}
+        {lines.length > 0 && (
+          <div className="flex flex-col gap-2 lg:hidden">
+            <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
+              Na cesta · {pieces} {pieces === 1 ? 'peça' : 'peças'}
+            </span>
+            {cartList}
+          </div>
+        )}
+
+        {filteredModels.length === 0 ? (
+          <div className="rounded-2xl border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
+            Nenhum modelo em estoque com essa busca.
+          </div>
+        ) : (
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {filteredModels.map((m) => {
+              const inCart = m.items.reduce((s, p) => s + usedQty(p.id), 0)
+              return (
+                <div
+                  key={m.key}
+                  className={`flex flex-col gap-2.5 rounded-2xl border bg-card p-3.5 shadow-sm ${inCart > 0 ? 'border-brand-purple' : 'border-border'}`}
+                >
+                  <div className="flex items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate font-heading text-sm font-extrabold">{m.name}</p>
+                      <p className="text-xs font-bold text-brand-purple">
+                        {m.minPrice === m.maxPrice ? formatBRL(m.minPrice) : `${formatBRL(m.minPrice)} a ${formatBRL(m.maxPrice)}`}
+                      </p>
+                    </div>
+                    {inCart > 0 && (
+                      <span className="flex h-6 min-w-6 items-center justify-center rounded-full bg-brand-purple px-1.5 text-xs font-extrabold text-brand-purple-foreground">
+                        {inCart}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(3.4rem,1fr))] gap-1.5">
+                    {m.items.map((p) => {
+                      const left = p.quantity - usedQty(p.id)
+                      const used = usedQty(p.id) > 0
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => addProduct(p)}
+                          disabled={left <= 0}
+                          aria-label={`Pôr ${m.name} ${p.size} na cesta`}
+                          className={`flex h-12 flex-col items-center justify-center rounded-lg border leading-tight cursor-pointer disabled:cursor-not-allowed ${
+                            left <= 0
+                              ? 'border-border bg-muted text-muted-foreground/60'
+                              : used
+                                ? 'border-brand-purple bg-accent'
+                                : 'border-border bg-background hover:border-primary/50'
+                          }`}
+                        >
+                          <span className="text-sm font-extrabold">{p.size}</span>
+                          <span className="text-[10px] font-semibold text-muted-foreground">
+                            {p.quantity === 0 ? 'esgotado' : left <= 0 ? 'na cesta' : `${left} pç`}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        {/* Peça avulsa */}
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={() => setCustomOpen((o) => !o)}
+            aria-expanded={customOpen}
+            className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-dashed border-primary/50 text-sm font-bold text-primary cursor-pointer hover:bg-primary/5"
+          >
+            <Sparkles className="h-4 w-4" />
+            Peça fora do estoque (avulsa)
+          </button>
+          {customOpen && (
+            <div className="grid grid-cols-2 gap-2 rounded-xl border border-border bg-card p-3">
+              <label className="col-span-2 flex flex-col gap-1 text-xs font-bold text-muted-foreground">
+                Nome
+                <input
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  placeholder="Ex.: Top promoção"
+                  className="h-10 rounded-lg border border-input bg-background px-3 text-sm font-normal text-foreground"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs font-bold text-muted-foreground">
+                Preço (R$)
+                <input
+                  value={customPrice}
+                  onChange={(e) => setCustomPrice(e.target.value)}
+                  inputMode="decimal"
+                  placeholder="0,00"
+                  className="h-10 rounded-lg border border-input bg-background px-3 text-sm font-normal text-foreground"
+                />
+              </label>
+              <label className="flex flex-col gap-1 text-xs font-bold text-muted-foreground">
+                Tamanho
+                <select
+                  value={customSize}
+                  onChange={(e) => setCustomSize(e.target.value)}
+                  className="h-10 rounded-lg border border-input bg-background px-2 text-sm font-normal text-foreground"
+                >
+                  {SIZES.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                  <option value="U">U</option>
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-xs font-bold text-muted-foreground">
+                Categoria
+                <select
+                  value={customCategory}
+                  onChange={(e) => setCustomCategory(e.target.value)}
+                  className="h-10 rounded-lg border border-input bg-background px-2 text-sm font-normal text-foreground"
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex flex-col gap-1 text-xs font-bold text-muted-foreground">
+                Cor
+                <input
+                  value={customColor}
+                  onChange={(e) => setCustomColor(e.target.value)}
+                  placeholder="Opcional"
+                  className="h-10 rounded-lg border border-input bg-background px-3 text-sm font-normal text-foreground"
+                />
+              </label>
+              <button
+                type="button"
+                onClick={addCustom}
+                className="col-span-2 h-10 rounded-lg bg-primary text-sm font-bold text-primary-foreground cursor-pointer"
+              >
+                Pôr na cesta
+              </button>
+            </div>
+          )}
+        </div>
+      </section>
+
+      {/* PASSO 2 · CESTA + PAGAMENTO */}
+      <aside className={`${step === 'cesta' ? 'hidden lg:flex' : 'flex'} flex-col gap-4 lg:sticky lg:top-5`}>
+        <button
+          type="button"
+          onClick={() => setStep('cesta')}
+          className="flex items-center gap-1.5 self-start text-sm font-bold text-muted-foreground lg:hidden cursor-pointer"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Voltar para a cesta
+        </button>
+
+        <div className="hidden flex-col gap-2 lg:flex">
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-muted-foreground">
+            Cesta · {pieces} {pieces === 1 ? 'peça' : 'peças'}
+          </span>
+          {lines.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-border p-5 text-center text-sm text-muted-foreground">
+              Toque num tamanho na vitrine ou bipe o código.
+            </p>
+          ) : (
+            cartList
+          )}
+        </div>
+
+        <div className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-4 shadow-sm">
+          <div className="text-center">
+            <p className="text-xs font-semibold text-muted-foreground lg:hidden">Passo 2 de 2 · pagamento</p>
+            <p className="text-xs text-muted-foreground">{credit && creditAmount > 0 ? 'Falta pagar' : 'Total'}</p>
+            <p className="font-heading text-4xl font-black tabular-nums text-brand-purple">{formatBRL(toPay)}</p>
+            {(discount > 0 || creditAmount > 0) && (
+              <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                {formatBRL(subtotal)}
+                {discount > 0 ? ` − ${formatBRL(discount)} de desconto` : ''}
+                {creditAmount > 0 ? ` − ${formatBRL(creditAmount)} de vale` : ''}
+              </p>
+            )}
+          </div>
+
+          {!fullyByCredit && (
+            <div className="grid grid-cols-2 gap-2">
+              {METHODS.map((m) => {
+                const on = method === m
+                const fiado = m === 'Fiado'
+                return (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setMethod(m)}
+                    aria-pressed={on}
+                    className={`h-12 rounded-xl border-2 text-sm font-extrabold cursor-pointer ${
+                      on
+                        ? fiado
+                          ? 'border-amber-500 bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                          : 'border-brand-purple bg-brand-purple text-brand-purple-foreground'
+                        : 'border-border bg-background text-foreground'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+
+          {method === 'Cartão' && !fullyByCredit && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-bold text-muted-foreground">Parcelas</span>
+              <div className="flex flex-wrap gap-1.5">
+                {INSTALLMENTS.map((n) => (
+                  <button
+                    key={n}
+                    type="button"
+                    onClick={() => setInstallments(n)}
+                    aria-pressed={installments === n}
+                    className={`h-10 min-w-12 rounded-lg border-2 px-2 text-sm font-bold cursor-pointer ${
+                      installments === n ? 'border-brand-purple bg-accent' : 'border-border bg-background'
+                    }`}
+                  >
+                    {n}x
+                  </button>
+                ))}
+              </div>
+              <span className="text-xs text-muted-foreground">
+                {installments > 1 ? `${installments}x de ${formatBRL(toPay / installments)}` : 'À vista no cartão'}
+              </span>
+            </div>
+          )}
+
+          {method === 'Dinheiro' && !fullyByCredit && (
+            <div className="flex flex-col gap-1.5">
+              <span className="text-xs font-bold text-muted-foreground">Ela entregou</span>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setCashInput(toPay.toFixed(2).replace('.', ','))}
+                  className="h-10 rounded-lg border-2 border-border bg-background px-3 text-sm font-bold cursor-pointer"
+                >
+                  Exato
+                </button>
+                {quickNotes.map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => setCashInput(String(v))}
+                    className={`h-10 rounded-lg border-2 px-3 text-sm font-bold cursor-pointer ${
+                      cashGiven === v ? 'border-brand-purple bg-accent' : 'border-border bg-background'
+                    }`}
+                  >
+                    {formatBRL(v)}
+                  </button>
+                ))}
+                <input
+                  value={cashInput}
+                  onChange={(e) => setCashInput(e.target.value)}
+                  inputMode="decimal"
+                  placeholder="Outro valor"
+                  aria-label="Valor entregue em dinheiro"
+                  className="h-10 w-28 rounded-lg border border-input bg-background px-3 text-sm"
+                />
+              </div>
+              {change !== null && (
+                <div
+                  className={`flex items-center justify-between rounded-xl px-3.5 py-2.5 ${
+                    change >= 0 ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-destructive/10 text-destructive'
+                  }`}
+                >
+                  <span className="text-sm font-extrabold">{change >= 0 ? 'Troco' : 'Faltam'}</span>
+                  <span className="font-heading text-xl font-extrabold tabular-nums">{formatBRL(Math.abs(change))}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {isFiado && !fullyByCredit && (
+            <div className="flex flex-col gap-2 rounded-xl bg-amber-500/10 p-3">
+              <label className="flex flex-col gap-1 text-xs font-extrabold text-amber-800 dark:text-amber-300">
+                Nome da cliente (obrigatório no fiado)
+                <input
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder="Ex.: Ana Souza"
+                  className="h-11 rounded-lg border border-amber-500/40 bg-card px-3 text-sm font-normal text-foreground"
+                />
+              </label>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-bold text-amber-800 dark:text-amber-300">Vai pagar em</span>
+                {(['Pix', 'Cartão', 'Dinheiro'] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setPayLater(m)}
+                    aria-pressed={payLater === m}
+                    className={`h-8 rounded-lg border px-2.5 text-xs font-bold cursor-pointer ${
+                      payLater === m ? 'border-amber-600 bg-card text-amber-800 dark:text-amber-300' : 'border-transparent text-muted-foreground'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Opções recolhidas */}
+          <div className="flex flex-col divide-y divide-border rounded-xl border border-border">
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowDiscount((o) => !o)}
+                aria-expanded={showDiscount}
+                className="flex h-12 w-full items-center justify-between px-3.5 text-sm font-bold cursor-pointer"
+              >
+                Desconto
+                <span className="flex items-center gap-1 font-semibold text-muted-foreground">
+                  {discount > 0 ? `− ${formatBRL(discount)}` : 'adicionar'}
+                  <ChevronDown className={`h-4 w-4 transition-transform ${showDiscount ? 'rotate-180' : ''}`} />
+                </span>
+              </button>
+              {showDiscount && (
+                <div className="flex items-center gap-2 px-3.5 pb-3">
+                  <div className="inline-flex rounded-lg border border-border bg-muted p-0.5" role="group" aria-label="Tipo de desconto">
+                    {(['valor', 'pct'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setDiscountMode(m)}
+                        aria-pressed={discountMode === m}
+                        className={`h-8 rounded-md px-3 text-xs font-bold cursor-pointer ${discountMode === m ? 'bg-card shadow-sm' : 'text-muted-foreground'}`}
+                      >
+                        {m === 'valor' ? 'R$' : '%'}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    value={discountInput}
+                    onChange={(e) => setDiscountInput(e.target.value)}
+                    inputMode="decimal"
+                    placeholder={discountMode === 'valor' ? '0,00' : 'Ex.: 10'}
+                    aria-label="Valor do desconto"
+                    className={`h-10 flex-1 rounded-lg border bg-background px-3 text-sm ${discountInvalid ? 'border-destructive' : 'border-input'}`}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowCredit((o) => !o)}
+                aria-expanded={showCredit}
+                className="flex h-12 w-full items-center justify-between px-3.5 text-sm font-bold cursor-pointer"
+              >
+                <span className="flex items-center gap-1.5">
+                  <Ticket className="h-4 w-4 text-brand-purple" />
+                  Vale-troca
+                </span>
+                <span className="flex items-center gap-1 font-semibold text-muted-foreground">
+                  {credit ? `${credit.code} · − ${formatBRL(creditAmount)}` : openCredits.length > 0 ? `${openCredits.length} em aberto` : 'nenhum'}
+                  <ChevronDown className={`h-4 w-4 transition-transform ${showCredit ? 'rotate-180' : ''}`} />
+                </span>
+              </button>
+              {showCredit && (
+                <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto px-3.5 pb-3">
+                  {openCredits.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">Nenhum vale em aberto. Vales nascem das trocas em Vendas.</p>
+                  ) : (
+                    creditsForCustomer.map((c) => {
+                      const expired = c.expiresAt ? new Date(c.expiresAt).getTime() < Date.now() : false
+                      const on = creditId === c.id
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          onClick={() => {
+                            setCreditId(on ? null : c.id)
+                            if (!on && !customerName.trim()) setCustomerName(c.customerName)
+                          }}
+                          aria-pressed={on}
+                          className={`flex items-center gap-2 rounded-lg border-2 px-3 py-2 text-left cursor-pointer ${on ? 'border-brand-purple bg-accent' : 'border-border'}`}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-bold">{c.customerName}</span>
+                            <span className={`block text-[11px] ${expired ? 'font-bold text-destructive' : 'text-muted-foreground'}`}>
+                              {c.code} · {expired ? 'vencido em ' : 'vale até '}
+                              {c.expiresAt ? fmtDate.format(new Date(c.expiresAt)) : '—'}
+                            </span>
+                          </span>
+                          <span className="text-sm font-extrabold tabular-nums text-brand-purple">{formatBRL(c.balance)}</span>
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+
+            {!isFiado && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setShowCustomer((o) => !o)}
+                  aria-expanded={showCustomer}
+                  className="flex h-12 w-full items-center justify-between px-3.5 text-sm font-bold cursor-pointer"
+                >
+                  Cliente
+                  <span className="flex items-center gap-1 font-semibold text-muted-foreground">
+                    {customerName.trim() || 'opcional'}
+                    <ChevronDown className={`h-4 w-4 transition-transform ${showCustomer ? 'rotate-180' : ''}`} />
+                  </span>
+                </button>
+                {showCustomer && (
+                  <div className="px-3.5 pb-3">
+                    <input
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      placeholder="Nome da cliente"
+                      aria-label="Nome da cliente"
+                      className="h-10 w-full rounded-lg border border-input bg-background px-3 text-sm"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={confirm}
+            disabled={submitting || lines.length === 0}
+            className="hidden h-14 rounded-xl bg-brand-purple text-base font-extrabold text-brand-purple-foreground cursor-pointer disabled:opacity-50 lg:block"
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </aside>
+
+      {/* Barra de baixo no celular */}
+      <div
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-card/95 px-4 pt-3 backdrop-blur lg:hidden"
+        style={{ paddingBottom: 'max(12px, env(safe-area-inset-bottom, 0px))' }}
+      >
+        {step === 'cesta' ? (
+          <div className="flex items-center gap-3">
+            <span className="flex-1">
+              <span className="block text-xs text-muted-foreground">
+                {pieces} {pieces === 1 ? 'peça' : 'peças'}
+              </span>
+              <span className="block font-heading text-2xl font-extrabold tabular-nums">{formatBRL(subtotal)}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setStep('pagar')
+                window.scrollTo({ top: 0 })
+              }}
+              disabled={lines.length === 0}
+              className="h-12 rounded-xl bg-brand-purple px-6 text-base font-extrabold text-brand-purple-foreground cursor-pointer disabled:opacity-40"
+            >
+              Pagamento →
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={confirm}
+            disabled={submitting || lines.length === 0}
+            className="h-14 w-full rounded-xl bg-brand-purple text-base font-extrabold text-brand-purple-foreground cursor-pointer disabled:opacity-50"
+          >
+            {confirmLabel}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}

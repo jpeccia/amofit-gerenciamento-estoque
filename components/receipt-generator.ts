@@ -31,6 +31,8 @@ export interface ReceiptData {
   /** Dinheiro: valor recebido e troco, quando informados. */
   cashReceived?: number | null
   change?: number | null
+  /** Parte paga com vale-troca. */
+  storeCredit?: { code: string; amount: number } | null
 }
 
 const PAGE_WIDTH = 80
@@ -192,8 +194,17 @@ function layout(doc: jsPDF, data: ReceiptData, logo: { dataUrl: string; ratio: n
   row('TOTAL', brl(data.total), 'bold', 12, PURPLE)
   y += 1
 
+  const credit = data.storeCredit && data.storeCredit.amount > 0 ? data.storeCredit : null
+  const rest = credit ? Math.max(0, data.total - credit.amount) : data.total
+  if (credit) row(`Vale-troca ${credit.code}`, `- ${brl(credit.amount)}`, 'normal', 8)
   const payment =
-    data.installments > 1 ? `${data.paymentMethod} em ${data.installments}x de ${brl(data.total / data.installments)}` : data.paymentMethod
+    credit && rest <= 0
+      ? 'Vale-troca'
+      : data.installments > 1
+        ? `${data.paymentMethod} em ${data.installments}x de ${brl(rest / data.installments)}`
+        : credit
+          ? `${data.paymentMethod} (${brl(rest)})`
+          : data.paymentMethod
   row('Pagamento', payment, 'normal', 8)
   if (data.cashReceived != null && data.change != null) {
     row('Recebido', brl(data.cashReceived), 'normal', 8)

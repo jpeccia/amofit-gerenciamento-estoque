@@ -2,7 +2,7 @@
 
 import { auth } from '@/lib/auth'
 import { db } from '@/lib/db'
-import { products, sales, cashClosures } from '@/lib/db/schema'
+import { products, sales, cashClosures, storeCredits, storeCreditUses } from '@/lib/db/schema'
 import { and, desc, eq, gte, isNull, sql, inArray } from 'drizzle-orm'
 import { headers } from 'next/headers'
 import { revalidatePath } from 'next/cache'
@@ -10,8 +10,9 @@ import { PAYMENT_METHODS, type CashClosure, type Movement, type Summary } from '
 import { randomUUID } from 'crypto'
 import { startOfDayBR, startOfMonthBR } from '@/lib/br-time'
 import { computeMetricsFromMovements } from '@/lib/sales-metrics'
-import { cashSchemaReady } from '@/lib/db'
+import { cashSchemaReady, exchangeSchemaReady } from '@/lib/db'
 import { recordPayment, voidPayments } from '@/lib/cash-ledger'
+import { restoreCreditUses } from '@/lib/store-credit'
 
 async function getUserId() {
   const session = await auth.api.getSession({ headers: await headers() })
@@ -64,6 +65,8 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
   customerName?: string
   /** Desconto total da venda em R$ (distribuído entre os itens). */
   discount?: number
+  /** Parte paga com vale-troca (o resto vai na forma de pagamento escolhida). */
+  storeCredit?: { creditId: number; amount: number }
 }): Promise<{
   success: boolean
   error?: {
@@ -115,7 +118,10 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
     }
   }
 
-  if (!PAYMENT_METHODS.includes(input.paymentMethod as any)) {
+  const credit = input.storeCredit
+  const methodOk =
+    PAYMENT_METHODS.includes(input.paymentMethod as any) || (input.paymentMethod === 'Vale-troca' && !!credit)
+  if (!methodOk) {
     return {
       success: false,
       error: {
@@ -123,6 +129,13 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
         message: 'SALES_REGISTER_400',
         statusCode: 400,
       },
+    }
+  }
+  if (credit) {
+    const badCredit =
+      typeof credit.creditId !== 'number' || typeof credit.amount !== 'number' || !(credit.amount > 0)
+    if (badCredit || !(await exchangeSchemaReady)) {
+      return { success: false, error: { error: 'BadRequest', message: 'SALES_REGISTER_CREDIT', statusCode: 400 } }
     }
   }
 
@@ -263,14 +276,51 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
       const subtotalCents = lineCents.reduce((s, c) => s + c, 0)
       const discountCents = Math.min(subtotalCents, Math.round((input.discount || 0) * 100))
       const discountShares = distributeCents(discountCents, lineCents)
-      const initialStatus = input.paymentStatus || 'paid'
-      paidTotal = initialStatus === 'paid' ? (subtotalCents - discountCents) / 100 : 0
+      const totalCents = subtotalCents - discountCents
+      const netLineCents = lineCents.map((c, i) => c - discountShares[i])
+
+      // Vale-troca: baixa o saldo do vale dentro da mesma transação da venda
+      let creditCents = 0
+      if (credit) {
+        creditCents = Math.round(credit.amount * 100)
+        if (creditCents > totalCents) throw new Error('CREDIT_EXCEEDS_TOTAL')
+        const [row] = await tx
+          .select()
+          .from(storeCredits)
+          .where(and(eq(storeCredits.id, credit.creditId), eq(storeCredits.userId, userId), isNull(storeCredits.deletedAt)))
+          .for('update')
+        if (!row || row.status !== 'ativo') throw new Error('CREDIT_NOT_FOUND')
+        const balanceCents = Math.round(Number(row.balance) * 100)
+        if (balanceCents < creditCents) throw new Error('CREDIT_LOW_BALANCE')
+        const left = balanceCents - creditCents
+        await tx
+          .update(storeCredits)
+          .set({ balance: (left / 100).toFixed(2), status: left === 0 ? 'usado' : 'ativo' })
+          .where(eq(storeCredits.id, row.id))
+        await tx.insert(storeCreditUses).values({
+          userId,
+          creditId: row.id,
+          saleGroupId,
+          amount: (creditCents / 100).toFixed(2),
+        })
+        if (input.paymentMethod === 'Vale-troca' && creditCents < totalCents && (input.paymentStatus || 'paid') === 'paid') {
+          throw new Error('CREDIT_NOT_ENOUGH')
+        }
+      }
+
+      // Fiado pago inteiro com vale vira venda paga
+      const initialStatus =
+        (input.paymentStatus || 'paid') === 'pending' && creditCents >= totalCents ? 'paid' : input.paymentStatus || 'paid'
+      const paidCents = initialStatus === 'paid' ? totalCents : creditCents
+      const paidShares = distributeCents(paidCents, netLineCents)
+      // Para o caixa entra só o que foi pago em dinheiro/Pix/cartão (o vale não é dinheiro novo)
+      paidTotal = initialStatus === 'paid' ? (totalCents - creditCents) / 100 : 0
 
       for (let i = 0; i < lines.length; i++) {
         const l = lines[i]
-        const lineTotal = (lineCents[i] - discountShares[i]) / 100
+        const lineTotal = netLineCents[i] / 100
         const chargedUnitPrice = lineTotal / l.qty
-        const amountPaid = initialStatus === 'paid' ? lineTotal : 0
+        const amountPaid = paidShares[i] / 100
 
         await tx.insert(sales).values({
           userId,
@@ -305,6 +355,9 @@ function distributeCents(totalCents: number, weights: number[]): number[] {
     return { success: true }
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : ''
+    if (errorMsg.startsWith('CREDIT_')) {
+      return { success: false, error: { error: 'Conflict', message: errorMsg, statusCode: 409 } }
+    }
     const isNotFound = errorMsg === 'PRODUCT_NOT_FOUND'
     const isInsufficient = errorMsg === 'INSUFFICIENT_STOCK'
 
@@ -743,6 +796,10 @@ export async function undoMovement(movementId: number): Promise<{
       if (!movement) {
         throw new Error('MOVEMENT_NOT_FOUND')
       }
+      // Devolução que faz parte de uma troca: desfazer só ela deixaria venda e estoque desencontrados
+      if (movement.type === 'return' && (movement.paymentMethod === 'Troca' || movement.paymentMethod === 'Defeito')) {
+        throw new Error('EXCHANGE_RETURN')
+      }
 
       const movementsToUndo = (movement.type === 'sale' && movement.saleGroupId)
         ? await tx
@@ -791,12 +848,17 @@ export async function undoMovement(movementId: number): Promise<{
         saleGroupId: result.undoneSale.saleGroupId,
         saleId: result.undoneSale.saleGroupId ? null : result.undoneSale.saleId,
       })
+      // Vale usado nessa venda volta a ter saldo
+      await restoreCreditUses(userId, result.undoneSale.saleGroupId)
     }
 
     revalidatePath('/')
     return { success: true }
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : ''
+    if (errorMsg === 'EXCHANGE_RETURN') {
+      return { success: false, error: { error: 'Conflict', message: 'SALES_UNDO_TROCA', statusCode: 409 } }
+    }
     const isNotFound = errorMsg === 'MOVEMENT_NOT_FOUND'
 
     const internalLog = {

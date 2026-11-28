@@ -9,9 +9,10 @@ import {
   QrCode,
   LogOut,
   BarChart3,
+  PlusCircle,
 } from 'lucide-react'
 
-export type HomeSection = 'resumo' | 'vendas' | 'estoque' | 'fiados' | 'caixa' | 'relatorios'
+export type HomeSection = 'resumo' | 'vender' | 'vendas' | 'estoque' | 'fiados' | 'caixa' | 'relatorios'
 
 interface NavHandlers {
   active: HomeSection
@@ -27,6 +28,7 @@ interface NavHandlers {
 
 const ITEMS: { key: HomeSection; label: string; icon: typeof Home }[] = [
   { key: 'resumo', label: 'Resumo', icon: Home },
+  { key: 'vender', label: 'Nova venda', icon: PlusCircle },
   { key: 'vendas', label: 'Vendas', icon: ShoppingBag },
   { key: 'estoque', label: 'Estoque', icon: Package },
   { key: 'fiados', label: 'Fiados', icon: Wallet },
@@ -35,6 +37,7 @@ const ITEMS: { key: HomeSection; label: string; icon: typeof Home }[] = [
 ]
 
 function handlerFor(h: NavHandlers, key: HomeSection) {
+  if (key === 'vender') return h.onVender
   if (key === 'vendas') return h.onVendas
   if (key === 'estoque') return h.onEstoque
   if (key === 'fiados') return h.onFiados

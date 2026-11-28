@@ -14,7 +14,7 @@ export const APP_ROUTES = {
   estoque: '/produtos',
   caixa: '/caixa',
   relatorios: '/?abrir=relatorios',
-  vender: '/?abrir=vender',
+  vender: '/vender',
   pix: '/?abrir=pix',
 } as const
 
@@ -22,7 +22,16 @@ export const APP_ROUTES = {
  * Moldura das páginas internas (Vendas, Produtos, Caixa): menu lateral no PC, barra
  * inferior no celular e um cabeçalho com "voltar ao início" no celular.
  */
-export function AppShell({ active, children }: { active: HomeSection; children: ReactNode }) {
+export function AppShell({
+  active,
+  children,
+  hideBottomNav = false,
+}: {
+  active: HomeSection
+  children: ReactNode
+  /** Telas com barra própria embaixo (ex.: venda) escondem a barra do menu no celular. */
+  hideBottomNav?: boolean
+}) {
   const router = useRouter()
   const go = (path: string) => router.push(path)
 
@@ -63,7 +72,7 @@ export function AppShell({ active, children }: { active: HomeSection; children: 
         <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-5 lg:px-8 lg:pb-12">{children}</main>
       </div>
 
-      <HomeBottomNav h={nav} />
+      {!hideBottomNav && <HomeBottomNav h={nav} />}
     </div>
   )
 }

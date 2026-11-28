@@ -196,3 +196,53 @@ export const salePayments = pgTable('sale_payments', {
   index('sale_payments_user_created_idx').on(table.userId, table.createdAt),
   index('sale_payments_group_idx').on(table.saleGroupId),
 ])
+
+/** Vale-troca: crédito da cliente gerado numa troca/devolução, usado depois como pagamento. */
+export const storeCredits = pgTable('store_credits', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  code: text('code').notNull(),
+  customerName: text('customerName').notNull(),
+  amount: numeric('amount', { precision: 10, scale: 2 }).notNull(),
+  balance: numeric('balance', { precision: 10, scale: 2 }).notNull(),
+  expiresAt: timestamp('expiresAt'),
+  status: text('status').notNull().default('ativo'), // 'ativo' | 'usado' | 'cancelado'
+  originSaleGroupId: text('originSaleGroupId'),
+  exchangeId: integer('exchangeId'),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+  deletedAt: timestamp('deletedAt'),
+}, (table) => [
+  index('store_credits_user_idx').on(table.userId),
+])
+
+/** Cada uso de um vale numa venda (para devolver o saldo se a venda for desfeita). */
+export const storeCreditUses = pgTable('store_credit_uses', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  creditId: integer('creditId').notNull(),
+  saleGroupId: text('saleGroupId').notNull(),
+  amount: numeric('amount', { precision: 10, scale: 2 }).notNull(),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+  deletedAt: timestamp('deletedAt'),
+}, (table) => [
+  index('store_credit_uses_group_idx').on(table.saleGroupId),
+])
+
+/** Registro de cada troca/devolução feita a partir de uma venda. */
+export const saleExchanges = pgTable('sale_exchanges', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  originSaleGroupId: text('originSaleGroupId').notNull(),
+  customerName: text('customerName'),
+  returnedValue: numeric('returnedValue', { precision: 10, scale: 2 }).notNull(),
+  takenValue: numeric('takenValue', { precision: 10, scale: 2 }).notNull(),
+  difference: numeric('difference', { precision: 10, scale: 2 }).notNull(),
+  settleMethod: text('settleMethod'),
+  creditId: integer('creditId'),
+  detail: text('detail').notNull().default('{}'),
+  createdByName: text('createdByName'),
+  createdAt: timestamp('createdAt').notNull().defaultNow(),
+}, (table) => [
+  index('sale_exchanges_user_idx').on(table.userId),
+  index('sale_exchanges_group_idx').on(table.originSaleGroupId),
+])

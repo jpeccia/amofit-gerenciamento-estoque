@@ -138,4 +138,57 @@ export const cashSchemaReady = pool
     return false
   })
 
+// Trocas e vale-troca: só tabelas novas (nada muda nas que já existem).
+export const exchangeSchemaReady = pool
+  .query(`
+    CREATE TABLE IF NOT EXISTS store_credits (
+      id SERIAL PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "code" TEXT NOT NULL,
+      "customerName" TEXT NOT NULL,
+      "amount" NUMERIC(10, 2) NOT NULL,
+      "balance" NUMERIC(10, 2) NOT NULL,
+      "expiresAt" TIMESTAMP,
+      "status" TEXT NOT NULL DEFAULT 'ativo',
+      "originSaleGroupId" TEXT,
+      "exchangeId" INTEGER,
+      "createdAt" TIMESTAMP NOT NULL DEFAULT NOW(),
+      "deletedAt" TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS store_credits_user_idx ON store_credits ("userId");
+
+    CREATE TABLE IF NOT EXISTS store_credit_uses (
+      id SERIAL PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "creditId" INTEGER NOT NULL,
+      "saleGroupId" TEXT NOT NULL,
+      "amount" NUMERIC(10, 2) NOT NULL,
+      "createdAt" TIMESTAMP NOT NULL DEFAULT NOW(),
+      "deletedAt" TIMESTAMP
+    );
+    CREATE INDEX IF NOT EXISTS store_credit_uses_group_idx ON store_credit_uses ("saleGroupId");
+
+    CREATE TABLE IF NOT EXISTS sale_exchanges (
+      id SERIAL PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "originSaleGroupId" TEXT NOT NULL,
+      "customerName" TEXT,
+      "returnedValue" NUMERIC(10, 2) NOT NULL,
+      "takenValue" NUMERIC(10, 2) NOT NULL,
+      "difference" NUMERIC(10, 2) NOT NULL,
+      "settleMethod" TEXT,
+      "creditId" INTEGER,
+      "detail" TEXT NOT NULL DEFAULT '{}',
+      "createdByName" TEXT,
+      "createdAt" TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS sale_exchanges_user_idx ON sale_exchanges ("userId");
+    CREATE INDEX IF NOT EXISTS sale_exchanges_group_idx ON sale_exchanges ("originSaleGroupId");
+  `)
+  .then(() => true)
+  .catch((err) => {
+    console.error('Falha ao preparar as tabelas de troca e vale:', err)
+    return false
+  })
+
 export const db = drizzle(pool, { schema })

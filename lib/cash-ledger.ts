@@ -25,13 +25,15 @@ export async function recordPayment(input: {
   userId: string
   amount: number
   method: string
-  kind: 'venda' | 'fiado' | 'ajuste'
+  /** 'troca': diferença de uma troca; pode ser negativa (dinheiro devolvido à cliente). */
+  kind: 'venda' | 'fiado' | 'ajuste' | 'troca'
   saleId?: number | null
   saleGroupId?: string | null
   createdAt?: Date
 }): Promise<void> {
   const amount = Math.round(input.amount * 100) / 100
-  if (!(amount > 0)) return
+  if (amount === 0 || Number.isNaN(amount)) return
+  if (amount < 0 && input.kind !== 'troca') return
   try {
     await cashSchemaReady
     await db.insert(salePayments).values({
