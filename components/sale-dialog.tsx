@@ -2,7 +2,15 @@
 
 import { useMemo, useState, useTransition } from 'react'
 import { toast } from 'sonner'
-import { Search, Trash2, ShoppingBag, Plus, Sparkles } from 'lucide-react'
+import { Search, Trash2, ShoppingBag, Plus, Sparkles, CheckCircle2, Share2, Download, Loader2 } from 'lucide-react'
+import {
+  generateReceiptPDF,
+  receiptFileName,
+  receiptMessage,
+  shareReceipt,
+  downloadBlob,
+  type ReceiptData,
+} from '@/components/receipt-generator'
 import {
   Dialog,
   DialogContent,
@@ -50,7 +58,8 @@ export function SaleDialog({
     paymentMethod: string,
     installments?: number,
     paymentStatus?: string,
-    customerName?: string
+    customerName?: string,
+    discount?: number
   ) => Promise<void>
 }) {
   const [isPending, startTransition] = useTransition()
@@ -76,6 +85,16 @@ export function SaleDialog({
   const [isPendingPayment, setIsPendingPayment] = useState(false)
   const [customerName, setCustomerName] = useState('')
   const [installments, setInstallments] = useState(1)
+
+  // Desconto (em R$ ou %) e troco (pagamento em dinheiro)
+  const [discountMode, setDiscountMode] = useState<'valor' | 'pct'>('valor')
+  const [discountInput, setDiscountInput] = useState('')
+  const [cashReceivedInput, setCashReceivedInput] = useState('')
+
+  // Venda concluída: mostra a tela de sucesso com o comprovante
+  const [lastSale, setLastSale] = useState<ReceiptData | null>(null)
+  const [receiptBlob, setReceiptBlob] = useState<Blob | null>(null)
+  const [isSharing, setIsSharing] = useState(false)
 
   // Custom item quick-create states
   const [isAddingCustom, setIsAddingCustom] = useState(false)
@@ -158,9 +177,39 @@ export function SaleDialog({
     return cartDetails.reduce((sum, item) => sum + item.quantity, 0)
   }, [cartDetails])
 
+  /** Lê um valor digitado no formato brasileiro ("1.234,56" ou "1234.56"). */
+  function parseMoney(value: string): number {
+    const clean = value.trim().replace(/\s|R\$/g, '')
+    if (!clean) return 0
+    const normalized = clean.includes(',') ? clean.replace(/\./g, '').replace(',', '.') : clean
+    const n = Number(normalized)
+    return Number.isFinite(n) ? n : NaN
+  }
+
+  // Desconto em R$, nunca maior que o subtotal
+  const discountValue = useMemo(() => {
+    const raw = parseMoney(discountInput)
+    if (Number.isNaN(raw) || raw <= 0) return 0
+    const amount = discountMode === 'pct' ? (grandTotal * Math.min(raw, 100)) / 100 : raw
+    return Math.min(grandTotal, Math.round(amount * 100) / 100)
+  }, [discountInput, discountMode, grandTotal])
+
+  const discountInvalid = useMemo(() => {
+    const raw = parseMoney(discountInput)
+    if (Number.isNaN(raw)) return true
+    if (discountMode === 'pct') return raw > 100
+    return raw > grandTotal + 0.001
+  }, [discountInput, discountMode, grandTotal])
+
+  const finalTotal = Math.max(0, Math.round((grandTotal - discountValue) * 100) / 100)
+
+  const cashReceived = parseMoney(cashReceivedInput)
+  const showCash = payment === 'Dinheiro' && !isPendingPayment
+  const change = showCash && cashReceived > 0 ? Math.round((cashReceived - finalTotal) * 100) / 100 : null
+
   const installmentValue = useMemo(() => {
-    return installments > 0 ? grandTotal / installments : grandTotal
-  }, [grandTotal, installments])
+    return installments > 0 ? finalTotal / installments : finalTotal
+  }, [finalTotal, installments])
 
   /** Total quantity already in the cart for a given product (across all lines/colors). */
   function usedQty(items: typeof selectedItems, productId: number) {
@@ -300,6 +349,45 @@ export function SaleDialog({
     setInstallments(1)
     setIsAddingCustom(false)
     setIsSubmitting(false)
+    setDiscountMode('valor')
+    setDiscountInput('')
+    setCashReceivedInput('')
+    setLastSale(null)
+    setReceiptBlob(null)
+    setIsSharing(false)
+  }
+
+  /**
+   * Enter no campo de busca: adiciona o produto cujo código (SKU) bate exatamente,
+   * ou o único produto que sobrou no filtro. Funciona com leitor de código de barras.
+   */
+  function handleSearchEnter() {
+    const term = search.trim().toLowerCase()
+    if (!term) return
+    const bySku = availableProducts.find((p) => p.sku && p.sku.trim().toLowerCase() === term)
+    const target = bySku || (filteredProducts.length === 1 ? filteredProducts[0] : null)
+    if (target) {
+      handleAddItem(target)
+    } else if (filteredProducts.length === 0) {
+      toast.error('Nenhum produto em estoque com esse nome ou código.')
+    } else {
+      toast.info(`${filteredProducts.length} produtos encontrados. Toque no produto certo na lista.`)
+    }
+  }
+
+  async function handleSendReceipt() {
+    if (!lastSale || !receiptBlob) return
+    setIsSharing(true)
+    try {
+      const result = await shareReceipt(receiptBlob, receiptFileName(lastSale.date), receiptMessage(lastSale))
+      if (result === 'fallback') {
+        toast.info('PDF baixado. Anexe o arquivo na conversa do WhatsApp que abriu.')
+      }
+    } catch {
+      toast.error('Não foi possível enviar o comprovante.')
+    } finally {
+      setIsSharing(false)
+    }
   }
 
   function handleSubmit(e: React.FormEvent) {
@@ -310,6 +398,34 @@ export function SaleDialog({
     }
     if (isPendingPayment && !customerName.trim()) {
       return toast.error('Informe o nome do cliente para pagamentos pendentes')
+    }
+    if (discountInvalid) {
+      return toast.error(
+        discountMode === 'pct'
+          ? 'O desconto em % precisa ser entre 0 e 100.'
+          : 'O desconto não pode ser maior que o valor da venda.'
+      )
+    }
+
+    // Dados do comprovante capturados antes de limpar o carrinho
+    const receipt: ReceiptData = {
+      date: new Date(),
+      customerName: customerName.trim() || undefined,
+      items: cartDetails.map((item) => ({
+        name: item.product.name,
+        size: item.product.size,
+        color: item.color,
+        qty: item.quantity,
+        unitPrice: Number(item.product.price),
+      })),
+      subtotal: grandTotal,
+      discount: discountValue,
+      total: finalTotal,
+      paymentMethod: payment,
+      installments,
+      pending: isPendingPayment,
+      cashReceived: change !== null && change >= 0 ? cashReceived : null,
+      change: change !== null && change >= 0 ? change : null,
     }
 
     setIsSubmitting(true)
@@ -331,13 +447,20 @@ export function SaleDialog({
           payment,
           installments,
           isPendingPayment ? 'pending' : 'paid',
-          customerName.trim() || undefined
+          customerName.trim() || undefined,
+          discountValue > 0 ? discountValue : undefined
         )
         const paymentLabel = payment === 'Pix' ? 'no Pix' : payment === 'Cartão' ? 'no Cartão' : 'no Dinheiro'
         const pendingSuffix = isPendingPayment ? ' (Pendente)' : ''
-        toast.success(`Venda registrada — ${formatBRL(grandTotal)} ${paymentLabel}${pendingSuffix}`)
-        reset()
-        onOpenChange(false)
+        toast.success(`Venda registrada — ${formatBRL(finalTotal)} ${paymentLabel}${pendingSuffix}`)
+
+        // Mostra a tela de sucesso e já prepara o PDF do comprovante (para o compartilhar
+        // ser imediato ao toque, como o celular exige)
+        setLastSale(receipt)
+        setReceiptBlob(null)
+        generateReceiptPDF(receipt)
+          .then((blob) => setReceiptBlob(blob))
+          .catch(() => toast.error('Não foi possível gerar o comprovante.'))
       } catch (err) {
         let msg = 'Não foi possível registrar a venda.'
         if (err instanceof Error) {
@@ -380,7 +503,78 @@ export function SaleDialog({
           </div>
         </DialogHeader>
 
-        <form onSubmit={handleSubmit} className="flex flex-col gap-4 mt-2">
+        {lastSale ? (
+          /* VENDA CONCLUÍDA: comprovante */
+          <div className="mt-2 flex flex-col items-center gap-4 py-2 text-center">
+            <CheckCircle2 className="h-14 w-14 text-emerald-500" />
+            <div className="flex flex-col items-center gap-0.5">
+              <p className="font-heading text-lg font-extrabold">Venda registrada</p>
+              <p className="font-heading text-3xl font-black tabular-nums text-brand-purple dark:text-primary">
+                {formatBRL(lastSale.total)}
+              </p>
+              <p className="text-xs font-medium text-muted-foreground">
+                {lastSale.paymentMethod}
+                {lastSale.installments > 1 ? ` em ${lastSale.installments}x` : ''}
+                {lastSale.pending ? ' · fiado' : ''}
+                {lastSale.discount > 0 ? ` · desconto de ${formatBRL(lastSale.discount)}` : ''}
+              </p>
+              {lastSale.change != null && (
+                <p className="mt-1 text-base font-extrabold text-emerald-600 dark:text-emerald-400">
+                  Troco: {formatBRL(lastSale.change)}
+                </p>
+              )}
+            </div>
+
+            <div className="grid w-full gap-2 sm:grid-cols-2">
+              <Button
+                type="button"
+                onClick={handleSendReceipt}
+                disabled={!receiptBlob || isSharing}
+                className="h-11 gap-2 bg-emerald-600 font-bold text-white hover:bg-emerald-700 cursor-pointer"
+              >
+                {receiptBlob && !isSharing ? <Share2 className="h-4 w-4" /> : <Loader2 className="h-4 w-4 animate-spin" />}
+                Enviar comprovante
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => receiptBlob && downloadBlob(receiptBlob, receiptFileName(lastSale.date))}
+                disabled={!receiptBlob}
+                className="h-11 gap-2 font-bold cursor-pointer"
+              >
+                <Download className="h-4 w-4" />
+                Baixar PDF
+              </Button>
+            </div>
+            <div className="grid w-full gap-2 sm:grid-cols-2">
+              <Button type="button" variant="outline" onClick={() => reset()} className="h-10 font-bold cursor-pointer">
+                Nova venda
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  reset()
+                  onOpenChange(false)
+                }}
+                className="h-10 font-bold cursor-pointer"
+              >
+                Fechar
+              </Button>
+            </div>
+            <p className="text-[11px] text-muted-foreground">
+              No celular, &quot;Enviar comprovante&quot; abre o WhatsApp com o PDF anexado. O comprovante não é documento fiscal.
+            </p>
+          </div>
+        ) : (
+        <form
+          onSubmit={handleSubmit}
+          onKeyDown={(e) => {
+            // Enter em qualquer campo não finaliza a venda: só o botão "Confirmar venda"
+            if (e.key === 'Enter' && e.target instanceof HTMLInputElement) e.preventDefault()
+          }}
+          className="flex flex-col gap-4 mt-2"
+        >
           {/* SEARCH AREA WITH QUICK FILTERS */}
           <div className="flex flex-col gap-2">
             <div className="flex items-center justify-between">
@@ -490,10 +684,16 @@ export function SaleDialog({
                   <input
                     id="search-product"
                     type="text"
-                    placeholder="Pesquisar por nome ou SKU..."
+                    placeholder="Pesquisar por nome ou código (Enter adiciona)"
                     className="h-10 w-full rounded-md border border-input bg-transparent pl-9 pr-4 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault()
+                        handleSearchEnter()
+                      }
+                    }}
                   />
                 </div>
 
@@ -811,6 +1011,74 @@ export function SaleDialog({
             </div>
           )}
 
+          {/* DESCONTO E TROCO */}
+          {selectedItems.length > 0 && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-2 rounded-xl border border-border/80 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="sale-discount">Desconto</Label>
+                  <div className="inline-flex rounded-lg border border-border bg-muted p-0.5" role="group" aria-label="Tipo de desconto">
+                    {(['valor', 'pct'] as const).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setDiscountMode(m)}
+                        aria-pressed={discountMode === m}
+                        className={`rounded-md px-2.5 py-0.5 text-[11px] font-bold cursor-pointer ${
+                          discountMode === m ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground'
+                        }`}
+                      >
+                        {m === 'valor' ? 'R$' : '%'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <Input
+                  id="sale-discount"
+                  inputMode="decimal"
+                  placeholder={discountMode === 'valor' ? '0,00' : 'Ex: 10'}
+                  value={discountInput}
+                  onChange={(e) => setDiscountInput(e.target.value)}
+                  className="h-10 text-sm"
+                />
+                {discountInvalid ? (
+                  <span className="text-[11px] font-semibold text-destructive">
+                    {discountMode === 'pct' ? 'Use um valor entre 0 e 100%.' : 'O desconto passa do valor da venda.'}
+                  </span>
+                ) : discountValue > 0 ? (
+                  <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    − {formatBRL(discountValue)} ({((discountValue / grandTotal) * 100).toFixed(0)}% da venda)
+                  </span>
+                ) : (
+                  <span className="text-[11px] text-muted-foreground">Opcional</span>
+                )}
+              </div>
+
+              {showCash && (
+                <div className="flex flex-col gap-2 rounded-xl border border-border/80 p-3">
+                  <Label htmlFor="sale-cash">Valor recebido em dinheiro</Label>
+                  <Input
+                    id="sale-cash"
+                    inputMode="decimal"
+                    placeholder="Ex: 200"
+                    value={cashReceivedInput}
+                    onChange={(e) => setCashReceivedInput(e.target.value)}
+                    className="h-10 text-sm"
+                  />
+                  {change === null ? (
+                    <span className="text-[11px] text-muted-foreground">Digite quanto a cliente entregou para ver o troco.</span>
+                  ) : change >= 0 ? (
+                    <span className="text-sm font-extrabold text-emerald-600 dark:text-emerald-400">
+                      Troco: {formatBRL(change)}
+                    </span>
+                  ) : (
+                    <span className="text-sm font-extrabold text-destructive">Faltam {formatBRL(-change)}</span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* TOTAL BANNER */}
           <div className="flex items-center justify-between rounded-xl bg-gradient-to-r from-primary/10 to-brand-purple/10 border border-primary/20 px-4 py-3 mt-1 shadow-sm">
             <div className="flex flex-col">
@@ -821,9 +1089,14 @@ export function SaleDialog({
                 {payment} {isPendingPayment ? 'Pendente' : 'Pago'}
                 {installments > 1 && ` em ${installments}x de ${formatBRL(installmentValue)}`}
               </span>
+              {discountValue > 0 && (
+                <span className="text-[11px] font-medium text-muted-foreground tabular-nums">
+                  {formatBRL(grandTotal)} − {formatBRL(discountValue)} de desconto
+                </span>
+              )}
             </div>
-            <span className="font-heading text-2xl font-black text-brand-purple dark:text-primary">
-              {formatBRL(grandTotal)}
+            <span className="font-heading text-2xl font-black text-brand-purple dark:text-primary tabular-nums">
+              {formatBRL(finalTotal)}
             </span>
           </div>
 
@@ -845,6 +1118,7 @@ export function SaleDialog({
             </Button>
           </DialogFooter>
         </form>
+        )}
       </DialogContent>
     </Dialog>
   )

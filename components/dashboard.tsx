@@ -210,7 +210,8 @@ export function Dashboard({
     paymentMethod: string,
     installments?: number,
     paymentStatus?: string,
-    customerName?: string
+    customerName?: string,
+    discount?: number
   ) => {
     const response = await registerSale({
       items,
@@ -218,6 +219,7 @@ export function Dashboard({
       installments,
       paymentStatus,
       customerName,
+      discount,
     })
     if (response && !response.success && response.error) {
       throw new Error(response.error.message)

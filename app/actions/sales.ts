@@ -16,6 +16,25 @@ async function getUserId() {
 }
 
 /**
+ * Splits `totalCents` across items proportionally to `weights` (largest remainder method),
+ * so the parts are whole cents and always add up to exactly `totalCents`.
+ */
+function distributeCents(totalCents: number, weights: number[]): number[] {
+  const sum = weights.reduce((s, w) => s + w, 0)
+  if (totalCents <= 0 || sum <= 0) return weights.map(() => 0)
+  const raw = weights.map((w) => (totalCents * w) / sum)
+  const parts = raw.map((r) => Math.floor(r))
+  let rest = totalCents - parts.reduce((s, p) => s + p, 0)
+  const order = raw.map((r, i) => ({ i, frac: r - parts[i] })).sort((a, b) => b.frac - a.frac)
+  for (const { i } of order) {
+    if (rest <= 0) break
+    parts[i] += 1
+    rest -= 1
+  }
+  return parts
+}
+
+/**
  * Registers a sale of one or more products under a single transaction.
  * Decreases the stock quantity for each product and logs corresponding sale movements.
  *
@@ -39,6 +58,8 @@ async function getUserId() {
   installments?: number
   paymentStatus?: string
   customerName?: string
+  /** Desconto total da venda em R$ (distribuído entre os itens). */
+  discount?: number
 }): Promise<{
   success: boolean
   error?: {
@@ -91,6 +112,20 @@ async function getUserId() {
   }
 
   if (!PAYMENT_METHODS.includes(input.paymentMethod as any)) {
+    return {
+      success: false,
+      error: {
+        error: 'BadRequest',
+        message: 'SALES_REGISTER_400',
+        statusCode: 400,
+      },
+    }
+  }
+
+  if (
+    input.discount !== undefined &&
+    (typeof input.discount !== 'number' || Number.isNaN(input.discount) || input.discount < 0)
+  ) {
     return {
       success: false,
       error: {
@@ -155,6 +190,18 @@ async function getUserId() {
 
   try {
     await db.transaction(async (tx) => {
+      const lines: {
+        item: (typeof input.items)[number]
+        isCustom: boolean
+        qty: number
+        productName: string
+        category: string
+        size: string
+        unitPrice: number
+        sku: string | null
+        unitCost: string | null
+      }[] = []
+
       for (const item of input.items) {
         const qty = item.quantity
         const isCustom = item.productId === null || item.productId === undefined || item.productId <= 0
@@ -202,26 +249,39 @@ async function getUserId() {
           }
         }
 
-        const total = unitPrice * qty
-        const initialStatus = input.paymentStatus || 'paid'
-        const amountPaid = initialStatus === 'paid' ? total : 0
+        lines.push({ item, isCustom, qty, productName, category, size, unitPrice, sku, unitCost })
+      }
+
+      // Desconto: distribuído entre os itens na proporção do valor de cada um, em centavos,
+      // para a soma dos totais bater exatamente com (subtotal − desconto).
+      const lineCents = lines.map((l) => Math.round(l.unitPrice * 100) * l.qty)
+      const subtotalCents = lineCents.reduce((s, c) => s + c, 0)
+      const discountCents = Math.min(subtotalCents, Math.round((input.discount || 0) * 100))
+      const discountShares = distributeCents(discountCents, lineCents)
+      const initialStatus = input.paymentStatus || 'paid'
+
+      for (let i = 0; i < lines.length; i++) {
+        const l = lines[i]
+        const lineTotal = (lineCents[i] - discountShares[i]) / 100
+        const chargedUnitPrice = lineTotal / l.qty
+        const amountPaid = initialStatus === 'paid' ? lineTotal : 0
 
         await tx.insert(sales).values({
           userId,
-          productId: isCustom ? null : item.productId,
-          productName,
-          category,
-          size,
-          quantity: qty,
-          unitPrice: unitPrice.toFixed(2),
-          unitCost,
-          total: total.toFixed(2),
+          productId: l.isCustom ? null : l.item.productId,
+          productName: l.productName,
+          category: l.category,
+          size: l.size,
+          quantity: l.qty,
+          unitPrice: chargedUnitPrice.toFixed(2),
+          unitCost: l.unitCost,
+          total: lineTotal.toFixed(2),
           paymentMethod: input.paymentMethod,
-          color: item.color || null,
+          color: l.item.color || null,
           installments: input.installments || 1,
           paymentStatus: initialStatus,
           customerName: input.customerName || null,
-          sku,
+          sku: l.sku,
           amountPaid: amountPaid.toFixed(2),
           paidAt: amountPaid > 0 ? new Date() : null,
           type: 'sale',
