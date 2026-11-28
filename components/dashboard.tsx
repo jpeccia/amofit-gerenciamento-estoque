@@ -233,6 +233,17 @@ export function Dashboard({
         unitPrice: number
         color?: string | null
       }[]
+      removedIds?: number[]
+      newItems?: {
+        productId?: number | null
+        quantity: number
+        unitPrice: number
+        color?: string | null
+        name?: string
+        category?: string
+        size?: string
+        sku?: string
+      }[]
     }
   ) => {
     const response = await updateSale(saleId, input)

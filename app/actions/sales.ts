@@ -1232,6 +1232,17 @@ export async function updateSale(
       unitPrice: number
       color?: string | null
     }[]
+    removedIds?: number[]
+    newItems?: {
+      productId?: number | null
+      quantity: number
+      unitPrice: number
+      color?: string | null
+      name?: string
+      category?: string
+      size?: string
+      sku?: string
+    }[]
   }
 ): Promise<{
   success: boolean
@@ -1272,7 +1283,11 @@ export async function updateSale(
     }
   }
 
-  if (!Array.isArray(input.items) || input.items.length === 0) {
+  const newItems = input.newItems ?? []
+  const removedIds = input.removedIds ?? []
+
+  // A sale must keep at least one item (kept existing + newly added).
+  if (!Array.isArray(input.items) || input.items.length + newItems.length === 0) {
     return {
       success: false,
       error: {
@@ -1283,30 +1298,24 @@ export async function updateSale(
     }
   }
 
+  const invalid = (q: unknown, p: unknown) =>
+    typeof q !== 'number' || q < 1 || !Number.isInteger(q) || typeof p !== 'number' || p < 0
+
   for (const item of input.items) {
-    if (
-      typeof item.quantity !== 'number' ||
-      item.quantity < 1 ||
-      !Number.isInteger(item.quantity)
-    ) {
+    if (invalid(item.quantity, item.unitPrice)) {
       return {
         success: false,
-        error: {
-          error: 'BadRequest',
-          message: 'SALES_UPDATE_400',
-          statusCode: 400,
-        },
+        error: { error: 'BadRequest', message: 'SALES_UPDATE_400', statusCode: 400 },
       }
     }
+  }
 
-    if (typeof item.unitPrice !== 'number' || item.unitPrice < 0) {
+  for (const item of newItems) {
+    const isCustom = item.productId == null || item.productId <= 0
+    if (invalid(item.quantity, item.unitPrice) || (isCustom && (!item.name || !item.name.trim()))) {
       return {
         success: false,
-        error: {
-          error: 'BadRequest',
-          message: 'SALES_UPDATE_400',
-          statusCode: 400,
-        },
+        error: { error: 'BadRequest', message: 'SALES_UPDATE_400', statusCode: 400 },
       }
     }
   }
@@ -1337,26 +1346,47 @@ export async function updateSale(
         throw new Error('NOT_A_SALE')
       }
 
-      // Fetch all sales in the group (or just this one if single)
-      const groupSales = sale.saleGroupId
-        ? await tx
-            .select()
-            .from(sales)
-            .where(and(eq(sales.saleGroupId, sale.saleGroupId), eq(sales.userId, userId)))
-            .orderBy(sales.id)
-        : [sale]
+      // Fetch active (non-deleted) rows in the group (or just this one if single)
+      const groupSales = (
+        sale.saleGroupId
+          ? await tx
+              .select()
+              .from(sales)
+              .where(and(eq(sales.saleGroupId, sale.saleGroupId), eq(sales.userId, userId)))
+              .orderBy(sales.id)
+          : [sale]
+      ).filter((r) => !r.deletedAt)
 
-      let groupTotal = 0
+      // When adding items to a sale that wasn't grouped yet, create a group id
+      // and stamp it on the kept rows so the new items join the same sale.
+      let groupId = sale.saleGroupId
+      if (!groupId && newItems.length > 0) {
+        groupId = randomUUID()
+      }
+
+      const removedSet = new Set(removedIds)
       const inputItemsMap = new Map(input.items.map((item) => [item.id, item]))
 
-      // First pass: adjust stock and update common details + specific item pricing
+      // 1) Removals: restore stock and soft-delete the row.
       for (const dbItem of groupSales) {
+        if (!removedSet.has(dbItem.id)) continue
+        if (dbItem.productId) {
+          await tx
+            .update(products)
+            .set({ quantity: sql`${products.quantity} + ${dbItem.quantity}` })
+            .where(and(eq(products.id, dbItem.productId), eq(products.userId, userId)))
+        }
+        await tx.update(sales).set({ deletedAt: new Date() }).where(eq(sales.id, dbItem.id))
+      }
+
+      // 2) Kept existing rows: reconcile stock for quantity changes, update fields.
+      for (const dbItem of groupSales) {
+        if (removedSet.has(dbItem.id)) continue
         const inputItem = inputItemsMap.get(dbItem.id)
         const newQty = inputItem ? inputItem.quantity : dbItem.quantity
         const newUnitPrice = inputItem ? inputItem.unitPrice : Number(dbItem.unitPrice)
         const newColor = inputItem ? inputItem.color : dbItem.color
 
-        // Adjust product stock if there is a productId
         if (dbItem.productId) {
           const [product] = await tx
             .select()
@@ -1378,9 +1408,6 @@ export async function updateSale(
           }
         }
 
-        const itemTotal = newUnitPrice * newQty
-        groupTotal += itemTotal
-
         await tx
           .update(sales)
           .set({
@@ -1389,13 +1416,95 @@ export async function updateSale(
             installments: input.installments || 1,
             quantity: newQty,
             unitPrice: newUnitPrice.toFixed(2),
-            total: itemTotal.toFixed(2),
+            total: (newUnitPrice * newQty).toFixed(2),
             color: newColor || null,
+            ...(groupId && !dbItem.saleGroupId ? { saleGroupId: groupId } : {}),
           })
           .where(eq(sales.id, dbItem.id))
       }
 
-      // Calculate paid distribution
+      // 3) New items: validate stock for catalog products and insert into the group.
+      for (const ni of newItems) {
+        const isCustom = ni.productId == null || ni.productId <= 0
+        let productName = ni.name || ''
+        let category = ni.category || 'Outros'
+        let size = ni.size || 'M'
+        const unitPrice = ni.unitPrice
+        let sku = ni.sku || null
+        let unitCost: string | null = null
+
+        if (!isCustom) {
+          const [product] = await tx
+            .select()
+            .from(products)
+            .where(and(eq(products.id, ni.productId!), eq(products.userId, userId)))
+
+          if (!product) {
+            throw new Error('PRODUCT_NOT_FOUND')
+          }
+          productName = product.name
+          category = product.category
+          size = product.size
+          sku = product.sku || null
+          unitCost = product.costPrice || null
+
+          const updated = await tx
+            .update(products)
+            .set({ quantity: sql`${products.quantity} - ${ni.quantity}` })
+            .where(
+              and(
+                eq(products.id, product.id),
+                eq(products.userId, userId),
+                gte(products.quantity, ni.quantity)
+              )
+            )
+            .returning()
+          if (updated.length === 0) {
+            throw new Error('INSUFFICIENT_STOCK')
+          }
+        }
+
+        await tx.insert(sales).values({
+          userId,
+          productId: isCustom ? null : ni.productId,
+          productName,
+          category,
+          size,
+          quantity: ni.quantity,
+          unitPrice: unitPrice.toFixed(2),
+          unitCost,
+          total: (unitPrice * ni.quantity).toFixed(2),
+          paymentMethod: input.paymentMethod,
+          color: ni.color || null,
+          installments: input.installments || 1,
+          customerName: input.customerName || null,
+          sku,
+          type: 'sale',
+          saleGroupId: groupId ?? null,
+          paymentStatus: 'pending',
+          amountPaid: '0.00',
+          createdAt: sale.createdAt,
+        })
+      }
+
+      // 4) Re-read active rows and distribute the paid amount across them.
+      const finalRows = groupId
+        ? await tx
+            .select()
+            .from(sales)
+            .where(and(eq(sales.saleGroupId, groupId), eq(sales.userId, userId), isNull(sales.deletedAt)))
+            .orderBy(sales.id)
+        : await tx
+            .select()
+            .from(sales)
+            .where(and(eq(sales.id, saleId), eq(sales.userId, userId), isNull(sales.deletedAt)))
+            .orderBy(sales.id)
+
+      if (finalRows.length === 0) {
+        throw new Error('EMPTY_SALE')
+      }
+
+      const groupTotal = finalRows.reduce((sum, r) => sum + Number(r.total), 0)
       let newGroupPaid = 0
       const initialStatus = input.paymentStatus || 'paid'
       if (initialStatus === 'paid') {
@@ -1405,12 +1514,8 @@ export async function updateSale(
       }
 
       let remainingPaid = newGroupPaid
-      for (const dbItem of groupSales) {
-        const inputItem = inputItemsMap.get(dbItem.id)
-        const newQty = inputItem ? inputItem.quantity : dbItem.quantity
-        const newUnitPrice = inputItem ? inputItem.unitPrice : Number(dbItem.unitPrice)
-        const itemTotal = newUnitPrice * newQty
-
+      for (const r of finalRows) {
+        const itemTotal = Number(r.total)
         let itemPaid = 0
         if (remainingPaid >= itemTotal) {
           itemPaid = itemTotal
@@ -1419,17 +1524,15 @@ export async function updateSale(
           itemPaid = remainingPaid
           remainingPaid = 0
         }
-
         const itemStatus = itemPaid >= itemTotal ? 'paid' : 'pending'
-
         await tx
           .update(sales)
           .set({
             paymentStatus: itemStatus,
             amountPaid: itemPaid.toFixed(2),
-            paidAt: itemPaid > 0 ? new Date() : dbItem.paidAt,
+            paidAt: itemPaid > 0 ? new Date() : r.paidAt,
           })
-          .where(eq(sales.id, dbItem.id))
+          .where(eq(sales.id, r.id))
       }
 
       return { success: true }
@@ -1439,20 +1542,25 @@ export async function updateSale(
     return result
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : ''
-    const isNotFound = errorMsg === 'SALE_NOT_FOUND'
+    const isNotFound = errorMsg === 'SALE_NOT_FOUND' || errorMsg === 'PRODUCT_NOT_FOUND'
     const isInsufficient = errorMsg === 'INSUFFICIENT_STOCK'
+    const isEmpty = errorMsg === 'EMPTY_SALE'
 
     const errorStatus = isNotFound
       ? 'NotFound'
       : isInsufficient
       ? 'Conflict'
+      : isEmpty
+      ? 'BadRequest'
       : 'InternalServerError'
     const errorCode = isNotFound
       ? 'SALES_UPDATE_404'
       : isInsufficient
       ? 'SALES_UPDATE_409'
+      : isEmpty
+      ? 'SALES_UPDATE_400'
       : 'SALES_UPDATE_500'
-    const statusCode = isNotFound ? 404 : isInsufficient ? 409 : 500
+    const statusCode = isNotFound ? 404 : isInsufficient ? 409 : isEmpty ? 400 : 500
 
     const internalLog = {
       type: `https://errors.amofit.com.br/${errorStatus.toLowerCase()}`,
