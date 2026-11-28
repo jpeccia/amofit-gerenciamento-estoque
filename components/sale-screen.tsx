@@ -8,8 +8,8 @@ import {
   CheckCircle2,
   ChevronDown,
   Download,
-  Eye,
-  EyeOff,
+
+
   Loader2,
   Minus,
   Plus,
@@ -120,9 +120,8 @@ export function SaleScreen({
   const [lastSale, setLastSale] = useState<ReceiptData | null>(null)
   const [receiptBlob, setReceiptBlob] = useState<Blob | null>(null)
   const [sharing, setSharing] = useState(false)
-  // Valores começam escondidos (a tela fica virada para as clientes); o olho mostra
-  const [showValues, setShowValues] = useState(false)
-  const money = (v: number) => (showValues ? formatBRL(v) : 'R$ ••••')
+  // Na venda os valores ficam sempre à mostra (é o carrinho da cliente)
+  const money = (v: number) => formatBRL(v)
 
   const openCredits = useMemo(() => credits.filter((c) => c.status === 'ativo' && c.balance > 0), [credits])
 
@@ -523,26 +522,11 @@ export function SaleScreen({
     }
   }
 
-  const eyeButton = (
-    <button
-      type="button"
-      onClick={() => setShowValues((v) => !v)}
-      aria-pressed={showValues}
-      className={`flex h-9 shrink-0 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold cursor-pointer ${
-        showValues ? 'border-border bg-card text-muted-foreground' : 'border-brand-purple/40 bg-accent text-brand-purple'
-      }`}
-    >
-      {showValues ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-      {showValues ? 'Ocultar valores' : 'Mostrar valores'}
-    </button>
-  )
-
   // ---- Venda concluída --------------------------------------------------------
 
   if (lastSale) {
     return (
       <div className="mx-auto flex max-w-md flex-col items-center gap-4 py-6 text-center">
-        <div className="self-end">{eyeButton}</div>
         <CheckCircle2 className="h-16 w-16 text-emerald-500" />
         <div>
           <p className="font-heading text-xl font-extrabold">Venda registrada</p>
@@ -717,7 +701,6 @@ export function SaleScreen({
               <span className="lg:hidden">Passo 1 de 2 · </span>toque no tamanho para pôr na cesta
             </p>
           </div>
-          {eyeButton}
         </div>
 
         <div className="relative">
@@ -933,7 +916,6 @@ export function SaleScreen({
 
         <div className="flex flex-col gap-4 rounded-2xl border border-border bg-card p-4 shadow-sm">
           <div className="text-center">
-            <div className="mb-1 flex justify-center lg:hidden">{eyeButton}</div>
             <p className="text-xs font-semibold text-muted-foreground lg:hidden">Passo 2 de 2 · pagamento</p>
             <p className="text-xs text-muted-foreground">{credit && creditAmount > 0 ? 'Falta pagar' : 'Total'}</p>
             <p className="font-heading text-4xl font-black tabular-nums text-brand-purple">{money(toPay)}</p>
