@@ -4,10 +4,13 @@ import { useEffect, useState } from 'react'
 import { Target, Pencil, Check, X } from 'lucide-react'
 import { formatBRL } from '@/lib/constants'
 import { getMonthlyGoal, setMonthlyGoal } from '@/lib/meta-config'
+import { SETTINGS_EVENT } from '@/lib/pix-config'
+import { saveMonthlyGoal } from '@/app/actions/settings'
+import { toast } from 'sonner'
 
 /**
  * Card showing the month-to-date sales against the store's configurable monthly goal.
- * The goal is stored locally (per device) and can be edited inline.
+ * The goal is saved on the server (same on every device) and can be edited inline.
  *
  * @param props.monthTotal The month-to-date sales total in BRL.
  * @param props.isVisible Whether monetary values should be shown or masked.
@@ -25,21 +28,30 @@ export function HomeMetaCard({
   const [draft, setDraft] = useState('')
 
   useEffect(() => {
-    const g = getMonthlyGoal()
-    setGoal(g)
-    setDraft(g ? String(g) : '')
+    const load = () => {
+      const g = getMonthlyGoal()
+      setGoal(g)
+      setDraft(g ? String(g) : '')
+    }
+    load()
+    // A meta pode chegar do servidor depois de abrir (outro aparelho mudou)
+    window.addEventListener(SETTINGS_EVENT, load)
+    return () => window.removeEventListener(SETTINGS_EVENT, load)
   }, [])
 
   function mask(value: number) {
     return isVisible ? formatBRL(value) : '••••••'
   }
 
-  function save() {
+  async function save() {
     const parsed = Number(draft.replace(/\./g, '').replace(',', '.'))
     const value = Number.isFinite(parsed) && parsed > 0 ? parsed : 0
     setMonthlyGoal(value)
     setGoal(value)
     setEditing(false)
+    // Vale para todos os aparelhos
+    const res = await saveMonthlyGoal(value).catch(() => ({ success: false }))
+    if (!res.success) toast.warning('Meta salva só neste aparelho (sem conexão com o servidor agora).')
   }
 
   const pct = goal > 0 ? Math.min(100, Math.round((monthTotal / goal) * 100)) : 0

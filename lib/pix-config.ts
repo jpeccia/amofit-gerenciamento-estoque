@@ -58,7 +58,24 @@ export function setStorePixConfig(config: StorePixConfig): void {
   } catch {
     // Graceful fallback for restricted storage environments
   }
+  window.dispatchEvent(new Event(SETTINGS_EVENT))
 }
+
+/** Há uma chave Pix salva neste aparelho (de antes de ir para o servidor)? */
+export function hasLocalPixConfig(): boolean {
+  if (typeof window === 'undefined') return false
+  try {
+    return !!localStorage.getItem(STORAGE_KEY_PIX)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Avisa as telas abertas que a chave Pix ou a meta mudaram (ex.: chegaram do servidor).
+ * O aparelho guarda uma cópia, para o app ler na hora (comprovante, cobrança).
+ */
+export const SETTINGS_EVENT = 'amofit-settings-changed'
 
 /**
  * Options required to assemble a customer payment reminder message.

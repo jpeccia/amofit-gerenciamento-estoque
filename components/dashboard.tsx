@@ -19,6 +19,7 @@ import {
 } from 'lucide-react'
 import { authClient } from '@/lib/auth-client'
 import { HomeTimeline } from '@/components/home-timeline'
+import { StoreSettingsSync } from '@/components/store-settings-sync'
 import { ReportsAnalysis } from '@/components/reports-analysis'
 import { ReceivePaymentDialog, type ReceiveTarget } from '@/components/receive-payment-dialog'
 import { ReturnDialog } from '@/components/return-dialog'
@@ -457,6 +458,7 @@ export function Dashboard({
       </div>
 
       <HomeBottomNav h={navHandlers} />
+      <StoreSettingsSync />
 
       <ReturnDialog open={returnOpen} onOpenChange={setReturnOpen} products={products} onRegisterReturn={handleRegisterReturn} />
       <PixConfigDialog open={pixConfigOpen} onOpenChange={setPixConfigOpen} />

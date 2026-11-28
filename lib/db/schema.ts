@@ -228,6 +228,17 @@ export const storeCreditUses = pgTable('store_credit_uses', {
   index('store_credit_uses_group_idx').on(table.saleGroupId),
 ])
 
+/** Configurações da loja (chave Pix, meta do mês…), iguais em todos os aparelhos. */
+export const storeSettings = pgTable('store_settings', {
+  id: serial('id').primaryKey(),
+  userId: text('userId').notNull(),
+  key: text('key').notNull(),
+  value: text('value').notNull(),
+  updatedAt: timestamp('updatedAt').notNull().defaultNow(),
+}, (table) => [
+  index('store_settings_user_idx').on(table.userId),
+])
+
 /** Contato da cliente (o app não tem cadastro: a cliente é o nome nas vendas). */
 export const customerContacts = pgTable('customer_contacts', {
   id: serial('id').primaryKey(),

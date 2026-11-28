@@ -3,6 +3,8 @@
  * Stored in the browser so the store can set its own target without a backend change.
  */
 
+import { SETTINGS_EVENT } from '@/lib/pix-config'
+
 const STORAGE_KEY_META = 'amofit_monthly_goal'
 
 /**
@@ -37,4 +39,10 @@ export function setMonthlyGoal(goal: number): void {
   } catch {
     // Graceful fallback for restricted storage environments
   }
+  window.dispatchEvent(new Event(SETTINGS_EVENT))
+}
+
+/** Há meta salva neste aparelho (de antes de ir para o servidor)? */
+export function hasLocalMonthlyGoal(): boolean {
+  return getMonthlyGoal() > 0
 }

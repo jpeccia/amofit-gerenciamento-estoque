@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { ArrowLeft } from 'lucide-react'
 import { authClient } from '@/lib/auth-client'
 import { HomeSidebar, HomeBottomNav, type HomeSection } from '@/components/home-nav'
+import { StoreSettingsSync } from '@/components/store-settings-sync'
 
 /** Endereços das páginas do app, para o menu levar cada item ao lugar certo. */
 export const APP_ROUTES = {
@@ -73,6 +74,7 @@ export function AppShell({
       </div>
 
       {!hideBottomNav && <HomeBottomNav h={nav} />}
+      <StoreSettingsSync />
     </div>
   )
 }

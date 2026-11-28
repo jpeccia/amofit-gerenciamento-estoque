@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react'
 import { QrCode, Check, Copy, MessageSquareText, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
+import { saveStorePix } from '@/app/actions/settings'
 import {
   Dialog,
   DialogContent,
@@ -59,11 +60,14 @@ export function PixConfigDialog({
     }
   }, [open])
 
-  function handleSave(e: React.FormEvent) {
+  async function handleSave(e: React.FormEvent) {
     e.preventDefault()
     setStorePixConfig(config)
-    toast.success('Chave Pix configurada com sucesso!')
     onOpenChange(false)
+    // Vale para todos os aparelhos: fica salvo no servidor
+    const res = await saveStorePix(config).catch(() => ({ success: false }))
+    if (res.success) toast.success('Chave Pix salva para todos os aparelhos.')
+    else toast.warning('Chave Pix salva só neste aparelho (sem conexão com o servidor agora). Tente de novo depois.')
   }
 
   const sampleReminder = formatWhatsAppDebtReminder({

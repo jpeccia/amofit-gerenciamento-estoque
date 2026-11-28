@@ -212,4 +212,23 @@ export const contactsSchemaReady = pool
     return false
   })
 
+// Configurações da loja (Pix, meta): tabela nova (nada muda nas que já existem).
+export const settingsSchemaReady = pool
+  .query(`
+    CREATE TABLE IF NOT EXISTS store_settings (
+      id SERIAL PRIMARY KEY,
+      "userId" TEXT NOT NULL,
+      "key" TEXT NOT NULL,
+      "value" TEXT NOT NULL,
+      "updatedAt" TIMESTAMP NOT NULL DEFAULT NOW()
+    );
+    CREATE INDEX IF NOT EXISTS store_settings_user_idx ON store_settings ("userId");
+    CREATE UNIQUE INDEX IF NOT EXISTS store_settings_user_key_uq ON store_settings ("userId", "key");
+  `)
+  .then(() => true)
+  .catch((err) => {
+    console.error('Falha ao preparar a tabela de configurações:', err)
+    return false
+  })
+
 export const db = drizzle(pool, { schema })
